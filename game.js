@@ -314,20 +314,7 @@
       }
     );
 
-    // 4. Floating cloud-dock platforms (safe, generous starter-stage spacing)
-    platforms.length = 0;
-    const dockSpecs = [
-      { x: 0.17, y: 0.64, w: 230, h: 34, depth: 0.38, bobAmp: 3, bobSpeed: 0.7, hasCrane: true, lanterns: [-84, 0, 84] },
-      { x: 0.50, y: 0.56, w: 320, h: 42, depth: 0.48, bobAmp: 3.5, bobSpeed: 0.6, hasTower: true, lanterns: [-126, -42, 42, 126] },
-      { x: 0.83, y: 0.66, w: 210, h: 32, depth: 0.42, bobAmp: 3, bobSpeed: 0.8, hasMooring: true, lanterns: [-72, 72] },
-      { x: 0.36, y: 0.79, w: 270, h: 36, depth: 0.72, bobAmp: 2.5, bobSpeed: 0.65, hasMooring: true, lanterns: [-98, 0, 98] },
-    ];
-    dockSpecs.forEach((spec, i) => {
-      platforms.push({
-        ...spec,
-        phase: i * 1.65,
-      });
-    });
+    loadStagePlatforms(0);
 
     // 5. Floating warm atmospheric motes / sky plankton
     dustMotes.length = 0;
@@ -683,6 +670,38 @@
     }
   }
 
+  function loadStagePlatforms(index) {
+    platforms.length = 0;
+    let dockSpecs;
+
+    if (index === 0) {
+      // Calm, wide, beginner-friendly starter docks
+      dockSpecs = [
+        { x: 0.17, y: 0.64, w: 230, h: 34, depth: 0.38, bobAmp: 3, bobSpeed: 0.7, hasCrane: true, lanterns: [-84, 0, 84] },
+        { x: 0.50, y: 0.56, w: 320, h: 42, depth: 0.48, bobAmp: 3.5, bobSpeed: 0.6, hasTower: true, lanterns: [-126, -42, 42, 126] },
+        { x: 0.83, y: 0.66, w: 210, h: 32, depth: 0.42, bobAmp: 3, bobSpeed: 0.8, hasMooring: true, lanterns: [-72, 72] },
+        { x: 0.36, y: 0.79, w: 270, h: 36, depth: 0.72, bobAmp: 2.5, bobSpeed: 0.65, hasMooring: true, lanterns: [-98, 0, 98] },
+      ];
+    } else {
+      // Advanced multi-tiered sky-whale cloud dock with narrow ledges & higher perches
+      dockSpecs = [
+        { x: 0.12, y: 0.72, w: 120, h: 28, depth: 0.36, bobAmp: 5.5, bobSpeed: 1.05, hasMooring: true, lanterns: [-36, 36] },
+        { x: 0.31, y: 0.58, w: 150, h: 32, depth: 0.44, bobAmp: 6.0, bobSpeed: 0.88, hasCrane: true, lanterns: [-50, 50] },
+        { x: 0.49, y: 0.44, w: 108, h: 26, depth: 0.50, bobAmp: 6.5, bobSpeed: 1.15, hasMooring: true, lanterns: [0] },
+        { x: 0.63, y: 0.63, w: 210, h: 38, depth: 0.46, bobAmp: 4.5, bobSpeed: 0.76, hasTower: true, lanterns: [-76, 0, 76] },
+        { x: 0.85, y: 0.50, w: 112, h: 26, depth: 0.40, bobAmp: 7.0, bobSpeed: 1.22, hasMooring: true, lanterns: [-34, 34] },
+        { x: 0.44, y: 0.81, w: 136, h: 28, depth: 0.72, bobAmp: 4.0, bobSpeed: 0.95, hasMooring: true, lanterns: [-42, 42] },
+      ];
+    }
+
+    dockSpecs.forEach((spec, i) => {
+      platforms.push({
+        ...spec,
+        phase: i * 1.45,
+      });
+    });
+  }
+
   function loadStage(index) {
     const safeIdx = Math.max(0, Math.min(stages.length - 1, index));
     const st = stages[safeIdx];
@@ -690,6 +709,8 @@
     gameState.status = 'playing';
     gameState.dawnDuration = st.dawnDuration;
     gameState.timeRemaining = st.dawnDuration;
+
+    loadStagePlatforms(safeIdx);
 
     astrolabe.lockTolerance = (st.toleranceDeg * Math.PI) / 180;
     const baseDrifts = [0.04, -0.055, 0.075];
