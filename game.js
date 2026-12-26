@@ -40,7 +40,27 @@
     ringMidR: false,
     ringInnerL: false,
     ringInnerR: false,
+    winchIn: false,
+    winchOut: false,
   };
+
+  // Winch tether cable state
+  const winch = {
+    connected: true,
+    snapped: false,
+    snapTimer: 0,
+    snapCooldown: 1.6,
+    length: 230,
+    minLength: 90,
+    maxLength: 420,
+    distance: 0,
+    tension: 0,          // 0 = slack, 0.5 = taut, 0.85+ = critical, >1.0 = over-tension
+    overTensionTimer: 0,
+    snapThresholdTime: 0.45,
+    statusLabel: 'SLACK',
+  };
+
+  const cableSparks = [];
 
   // Winch-tether astrolabe state
   const astrolabe = {
@@ -380,6 +400,12 @@
       for (let i = 0; i < astrolabe.rings.length; i++) {
         astrolabe.rings[i].angle *= 0.25;
       }
+    } else if (e.code === 'KeyT') {
+      toggleWinchConnection();
+    } else if (e.code === 'KeyU') {
+      keys.winchIn = true;
+    } else if (e.code === 'KeyI') {
+      keys.winchOut = true;
     }
   }
 
@@ -406,6 +432,140 @@
       keys.ringInnerL = false;
     } else if (e.code === 'KeyL') {
       keys.ringInnerR = false;
+    } else if (e.code === 'KeyU') {
+      keys.winchIn = false;
+    } else if (e.code === 'KeyI') {
+      keys.winchOut = false;
+    }
+  }
+
+  function handleWheel(e) {
+    if (!winch.connected) return;
+    const delta = Math.sign(e.deltaY) * 20;
+    winch.length = Math.max(winch.minLength, Math.min(winch.maxLength, winch.length + delta));
+  }
+
+  function spawnCableSparks(x, y, count, color) {
+    for (let i = 0; i < count; i++) {
+      const a = rand(0, Math.PI * 2);
+      const spd = rand(60, 220);
+      cableSparks.push({
+        x,
+        y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd - 40,
+        life: rand(0.25, 0.55),
+        maxLife: 0.55,
+        r: rand(1.5, 3.2),
+        color,
+      });
+    }
+  }
+
+  function toggleWinchConnection() {
+    if (winch.snapped && winch.snapTimer > 0) return;
+    winch.connected = !winch.connected;
+    winch.snapped = false;
+    winch.tension = 0;
+    winch.overTensionTimer = 0;
+    if (winch.connected) {
+      const c = getAstrolabeCenter();
+      const d = Math.hypot(player.x - c.x, player.y - c.y);
+      winch.length = Math.max(winch.minLength, Math.min(winch.maxLength, d + 12));
+      winch.statusLabel = 'SLACK';
+    } else {
+      winch.statusLabel = 'DETACHED';
+    }
+  }
+
+  function updateWinch(dt) {
+    // Update spark particles
+    for (let i = cableSparks.length - 1; i >= 0; i--) {
+      const s = cableSparks[i];
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.vy += 320 * dt;
+      s.life -= dt;
+      if (s.life <= 0) {
+        cableSparks.splice(i, 1);
+      }
+    }
+
+    if (winch.snapTimer > 0) {
+      winch.snapTimer = Math.max(0, winch.snapTimer - dt);
+      if (winch.snapTimer === 0 && winch.snapped) {
+        winch.snapped = false;
+        winch.statusLabel = 'DETACHED';
+      }
+    }
+
+    if (!winch.connected) {
+      winch.tension = 0;
+      winch.overTensionTimer = 0;
+      return;
+    }
+
+    // Cable length adjustment (reel in / pay out)
+    const reelSpeed = 180;
+    if (keys.winchIn) {
+      winch.length = Math.max(winch.minLength, winch.length - reelSpeed * dt);
+    }
+    if (keys.winchOut) {
+      winch.length = Math.min(winch.maxLength, winch.length + reelSpeed * dt);
+    }
+
+    // Measure distance from astrolabe winch drum to player chest
+    const c = getAstrolabeCenter();
+    const px = player.x;
+    const py = player.y - 6;
+    const dx = px - c.x;
+    const dy = py - c.y;
+    const dist = Math.hypot(dx, dy);
+    winch.distance = dist;
+
+    if (dist <= winch.length) {
+      // Slack cable
+      const ratio = dist / winch.length;
+      winch.tension = Math.max(0, (ratio - 0.72) / 0.28) * 0.45;
+      winch.overTensionTimer = Math.max(0, winch.overTensionTimer - dt * 2);
+      winch.statusLabel = ratio > 0.85 ? 'TAUT' : 'SLACK';
+    } else {
+      // Stretched cable beyond length: apply spring tension pull
+      const stretch = dist - winch.length;
+      const nx = dx / (dist || 1);
+      const ny = dy / (dist || 1);
+      const springPull = Math.min(stretch * 14, 980);
+
+      player.vx -= nx * springPull * dt;
+      player.vy -= ny * springPull * dt;
+
+      // Tension scales with stretch relative to tolerance
+      winch.tension = Math.min(1.4, 0.55 + stretch / 95);
+
+      if (winch.tension > 0.92) {
+        winch.overTensionTimer += dt;
+        winch.statusLabel = 'CRITICAL';
+        if (Math.random() < 0.35) {
+          spawnCableSparks((c.x + px) * 0.5, (c.y + py) * 0.5, 1, '#ff7b6b');
+        }
+      } else {
+        winch.overTensionTimer = Math.max(0, winch.overTensionTimer - dt * 1.5);
+        winch.statusLabel = 'TAUT';
+      }
+
+      // Snap cable if over-tension persists
+      if (winch.overTensionTimer >= winch.snapThresholdTime) {
+        winch.connected = false;
+        winch.snapped = true;
+        winch.snapTimer = winch.snapCooldown;
+        winch.tension = 0;
+        winch.overTensionTimer = 0;
+        winch.statusLabel = 'SNAPPED!';
+        spawnCableSparks((c.x + px) * 0.5, (c.y + py) * 0.5, 18, '#ff9a7a');
+        // Small recoil impulse
+        player.vx += nx * 160;
+        player.vy += ny * 110 - 60;
+      }
     }
   }
 
@@ -564,6 +724,7 @@
 
     updatePlayer(dt);
     updateAstrolabe(dt);
+    updateWinch(dt);
 
     // FPS tracking
     fpsAccumulator += dt;
@@ -1189,6 +1350,100 @@
   }
 
   /**
+   * Render the active winch tether cable between the astrolabe and the player,
+   * with catenary sag when slack, vibration & red glow at critical tension,
+   * and snap spark particles.
+   */
+  function renderWinchCable() {
+    const c = getAstrolabeCenter();
+    const px = player.x;
+    const py = player.y - 6;
+
+    if (winch.connected) {
+      const t = winch.tension;
+      const isCritical = t > 0.85;
+      const isTaut = t > 0.35;
+
+      // Slack sag decreases as tension rises
+      const slackAmt = Math.max(0, winch.length - winch.distance);
+      const sag = isTaut ? 0 : Math.min(72, slackAmt * 0.55);
+      const jitter = isCritical ? Math.sin(elapsedTime * 55) * 4.5 : 0;
+
+      const midX = (c.x + px) * 0.5 + jitter;
+      const midY = (c.y + py) * 0.5 + sag + jitter * 0.5;
+
+      ctx.save();
+      if (isCritical) {
+        ctx.strokeStyle = 'rgba(255, 100, 88, 0.92)';
+        ctx.lineWidth = 3.0;
+        ctx.shadowColor = '#ff5245';
+        ctx.shadowBlur = 10;
+      } else if (isTaut) {
+        ctx.strokeStyle = 'rgba(142, 228, 255, 0.88)';
+        ctx.lineWidth = 2.4;
+      } else {
+        ctx.strokeStyle = 'rgba(224, 188, 128, 0.72)';
+        ctx.lineWidth = 2.0;
+      }
+
+      ctx.beginPath();
+      ctx.moveTo(c.x, c.y);
+      ctx.quadraticCurveTo(midX, midY, px, py);
+      ctx.stroke();
+
+      // Anchor clasp at player end
+      ctx.fillStyle = isCritical ? '#ff7c70' : '#ffe399';
+      ctx.beginPath();
+      ctx.arc(px, py, 3.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Draw snap / tension sparks
+    for (let i = 0; i < cableSparks.length; i++) {
+      const s = cableSparks[i];
+      ctx.globalAlpha = Math.max(0, s.life / s.maxLife);
+      ctx.fillStyle = s.color;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Tension meter bar below the astrolabe label
+    ctx.save();
+    const barW = 112;
+    const barH = 6;
+    const bx = c.x - barW * 0.5;
+    const by = c.y + astrolabe.radius + 36;
+
+    ctx.fillStyle = 'rgba(14, 18, 32, 0.65)';
+    ctx.fillRect(bx, by, barW, barH);
+
+    const fillPct = Math.min(1, winch.tension);
+    ctx.fillStyle = winch.snapped
+      ? '#ff6b61'
+      : winch.tension > 0.85
+        ? '#ff5f52'
+        : winch.tension > 0.4
+          ? '#8ee4ff'
+          : '#d9b574';
+    ctx.fillRect(bx, by, barW * fillPct, barH);
+
+    ctx.strokeStyle = 'rgba(255, 228, 190, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bx, by, barW, barH);
+
+    ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = winch.snapped || winch.tension > 0.85 ? '#ff9d94' : 'rgba(255, 232, 196, 0.72)';
+    const lenTxt = winch.connected ? `${Math.round(winch.distance)}/${Math.round(winch.length)}m` : '--';
+    ctx.fillText(`WINCH: ${winch.statusLabel}  ${lenTxt}`, c.x, by + 10);
+    ctx.restore();
+  }
+
+  /**
    * Render subtle title badge and compact engine HUD.
    */
   function renderHUD() {
@@ -1202,6 +1457,7 @@
     ctx.fillStyle = 'rgba(255, 235, 210, 0.55)';
     ctx.fillText('Move: A/D or Arrows  |  Jump: W/Up/Space  |  Respawn: R', 14, 32);
     ctx.fillText('Astrolabe Rings: Drag or Q/E (Outer), Z/C (Mid), J/L (Inner)  |  Snap: F', 14, 48);
+    ctx.fillText('Winch Tether: T (Attach/Detach)  |  U/I or Wheel (Reel In/Out)', 14, 64);
     ctx.restore();
   }
 
@@ -1224,6 +1480,7 @@
       renderPlatform(platforms[i]);
     }
 
+    renderWinchCable();
     renderPlayer();
     renderDustMotes();
     renderCloudLayer(2);          // soft foreground mist wisps
@@ -1256,6 +1513,7 @@
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
     window.addEventListener('pointerdown', handlePointerDown);
     window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('wheel', handleWheel, { passive: true });
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
     window.requestAnimationFrame(gameLoop);
