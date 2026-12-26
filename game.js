@@ -49,7 +49,7 @@
 
   // Puzzle round & dawn countdown state
   const gameState = {
-    status: 'playing', // 'playing' | 'won' | 'lost'
+    status: 'menu', // 'menu' | 'select' | 'playing' | 'paused' | 'won' | 'lost'
     stageIndex: 0,
     dawnDuration: stages[0].dawnDuration,
     timeRemaining: stages[0].dawnDuration,
@@ -473,6 +473,41 @@
   }
 
   function handleKeyDown(e) {
+    if (gameState.status === 'menu') {
+      if (e.code === 'Enter' || e.code === 'Space') {
+        loadStage(0);
+      } else if (e.code === 'KeyL') {
+        gameState.status = 'select';
+      }
+      return;
+    }
+    if (gameState.status === 'select') {
+      if (e.code === 'Digit1') loadStage(0);
+      else if (e.code === 'Digit2') loadStage(1);
+      else if (e.code === 'Digit3') loadStage(2);
+      else if (e.code === 'Escape') gameState.status = 'menu';
+      return;
+    }
+    if (gameState.status === 'paused') {
+      if (e.code === 'KeyP' || e.code === 'Escape' || e.code === 'Enter') {
+        gameState.status = 'playing';
+      } else if (e.code === 'KeyR') {
+        loadStage(gameState.stageIndex);
+      } else if (e.code === 'KeyM') {
+        gameState.status = 'menu';
+      }
+      return;
+    }
+    if (e.code === 'KeyP' || e.code === 'Escape') {
+      if (gameState.status === 'playing') {
+        gameState.status = 'paused';
+        return;
+      }
+    }
+    if (e.code === 'KeyM' && gameState.status !== 'playing') {
+      gameState.status = 'menu';
+      return;
+    }
     if (e.code === 'KeyH') {
       tutorial.visible = !tutorial.visible;
       return;
@@ -1058,14 +1093,14 @@
       if (w.x > 1.2) w.x -= 1.38;
     }
 
-    updatePlayer(dt);
-    updateAstrolabe(dt);
-    updateWinch(dt);
-    updateWind(dt);
-    updateTutorial();
-
-    // Dawn countdown
     if (gameState.status === 'playing') {
+      updatePlayer(dt);
+      updateAstrolabe(dt);
+      updateWinch(dt);
+      updateWind(dt);
+      updateTutorial();
+
+      // Dawn countdown
       gameState.timeRemaining = Math.max(0, gameState.timeRemaining - dt);
       if (gameState.timeRemaining <= 0) {
         gameState.status = 'lost';
@@ -2001,23 +2036,26 @@
   }
 
   /**
-   * Render end-of-round overlay when the puzzle is solved or dawn expires.
+   * Render state overlays for Main Menu, Level Selection, Paused, Victory, and Game Over.
    */
   function renderEndOverlay() {
     if (gameState.status === 'playing') return;
 
-    const won = gameState.status === 'won';
-    const cardW = 360;
-    const cardH = 148;
     const cx = view.width * 0.5;
-    const cy = view.height * 0.44;
+    const cy = view.height * 0.46;
 
     ctx.save();
-    ctx.fillStyle = 'rgba(6, 10, 22, 0.56)';
+    ctx.fillStyle = 'rgba(6, 10, 22, 0.58)';
     ctx.fillRect(0, 0, view.width, view.height);
 
-    ctx.fillStyle = 'rgba(12, 18, 34, 0.92)';
-    ctx.strokeStyle = won ? 'rgba(156, 245, 255, 0.85)' : 'rgba(255, 130, 110, 0.8)';
+    const cardW = 400;
+    const cardH = gameState.status === 'select' ? 200 : 156;
+    ctx.fillStyle = 'rgba(12, 18, 34, 0.94)';
+    ctx.strokeStyle = gameState.status === 'won'
+      ? 'rgba(156, 245, 255, 0.85)'
+      : gameState.status === 'lost'
+        ? 'rgba(255, 130, 110, 0.85)'
+        : 'rgba(255, 224, 170, 0.6)';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.roundRect(cx - cardW * 0.5, cy - cardH * 0.5, cardW, cardH, 12);
@@ -2026,23 +2064,59 @@
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = won ? '#b8fbff' : '#ff9a8b';
-    ctx.font = '700 22px system-ui, -apple-system, sans-serif';
-    ctx.fillText(won ? 'CELESTIAL FIX LOCKED' : 'DAWN ARRIVED', cx, cy - 30);
 
-    ctx.fillStyle = 'rgba(255, 238, 215, 0.86)';
-    ctx.font = '14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-    const sub = won
-      ? `Triangulated with ${gameState.timeRemaining.toFixed(1)}s before dawn`
-      : `Alignment reached ${Math.round(astrolabe.alignScore * 100)}% before sunrise`;
-    ctx.fillText(sub, cx, cy + 6);
+    if (gameState.status === 'menu') {
+      ctx.fillStyle = '#ffe5a8';
+      ctx.font = '700 28px system-ui, -apple-system, sans-serif';
+      ctx.fillText('HARPOON ASTROBLE', cx, cy - 34);
+      ctx.fillStyle = 'rgba(255, 238, 215, 0.82)';
+      ctx.font = '13px system-ui, -apple-system, sans-serif';
+      ctx.fillText('Align the star bearings before dawn breaks', cx, cy + 2);
+      ctx.fillStyle = '#9cf5ff';
+      ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillText('ENTER: Start   |   L: Level Select', cx, cy + 40);
+    } else if (gameState.status === 'select') {
+      ctx.fillStyle = '#ffe5a8';
+      ctx.font = '700 20px system-ui, -apple-system, sans-serif';
+      ctx.fillText('SELECT LEVEL', cx, cy - 64);
+      ctx.font = '13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      for (let i = 0; i < stages.length; i++) {
+        ctx.fillStyle = i === 0 ? '#9cf5ff' : 'rgba(255, 238, 215, 0.88)';
+        ctx.fillText(`[${i + 1}]  ${stages[i].name}  (${stages[i].dawnDuration}s)`, cx, cy - 22 + i * 28);
+      }
+      ctx.fillStyle = 'rgba(255, 232, 196, 0.6)';
+      ctx.font = '12px system-ui, -apple-system, sans-serif';
+      ctx.fillText('Press 1, 2, or 3  |  ESC: Main Menu', cx, cy + 70);
+    } else if (gameState.status === 'paused') {
+      ctx.fillStyle = '#ffe5a8';
+      ctx.font = '700 24px system-ui, -apple-system, sans-serif';
+      ctx.fillText('PAUSED', cx, cy - 30);
+      ctx.fillStyle = 'rgba(255, 238, 215, 0.86)';
+      ctx.font = '13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillText('ENTER/P: Resume   |   R: Restart', cx, cy + 12);
+      ctx.fillStyle = 'rgba(255, 232, 196, 0.62)';
+      ctx.fillText('M: Main Menu', cx, cy + 40);
+    } else {
+      const won = gameState.status === 'won';
+      ctx.fillStyle = won ? '#b8fbff' : '#ff9a8b';
+      ctx.font = '700 22px system-ui, -apple-system, sans-serif';
+      ctx.fillText(won ? 'CELESTIAL FIX LOCKED' : 'DAWN ARRIVED', cx, cy - 30);
 
-    ctx.fillStyle = 'rgba(255, 232, 196, 0.72)';
-    ctx.font = '12px system-ui, -apple-system, sans-serif';
-    const cta = won && gameState.stageIndex < stages.length - 1
-      ? `ENTER: Level ${gameState.stageIndex + 2}   |   R: Restart Level ${gameState.stageIndex + 1}`
-      : 'ENTER: Play Again   |   R: Restart Level';
-    ctx.fillText(cta, cx, cy + 40);
+      ctx.fillStyle = 'rgba(255, 238, 215, 0.86)';
+      ctx.font = '13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      const sub = won
+        ? `Triangulated with ${gameState.timeRemaining.toFixed(1)}s before dawn`
+        : `Alignment reached ${Math.round(astrolabe.alignScore * 100)}% before sunrise`;
+      ctx.fillText(sub, cx, cy + 6);
+
+      ctx.fillStyle = 'rgba(255, 232, 196, 0.72)';
+      ctx.font = '12px system-ui, -apple-system, sans-serif';
+      const cta = won && gameState.stageIndex < stages.length - 1
+        ? `ENTER: Level ${gameState.stageIndex + 2}   |   R: Restart   |   M: Menu`
+        : 'ENTER: Play Again   |   R: Restart   |   M: Menu';
+      ctx.fillText(cta, cx, cy + 40);
+    }
+
     ctx.restore();
   }
 
