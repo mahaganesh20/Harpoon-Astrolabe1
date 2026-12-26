@@ -134,8 +134,13 @@
     shockwaveRadius: 0,
   };
 
-  // Winch-tether astrolabe state
+  // Winch-tether astrolabe state (with secondary relay node on Levels 2+)
   const astrolabe = {
+    activeNode: 0, // 0 = Primary Zenith Node, 1 = Secondary Relay Node
+    nodes: [
+      { name: 'ZENITH NODE', xRatio: 0.72, yRatio: 0.30 },
+      { name: 'RELAY NODE',  xRatio: 0.28, yRatio: 0.34 },
+    ],
     xRatio: 0.72,
     yRatio: 0.30,
     radius: 108,
@@ -490,6 +495,12 @@
       keys.ringInnerL = true;
     } else if (e.code === 'KeyL') {
       keys.ringInnerR = true;
+    } else if (e.code === 'Tab' && gameState.stageIndex > 0) {
+      e.preventDefault();
+      astrolabe.activeNode = (astrolabe.activeNode + 1) % astrolabe.nodes.length;
+      const node = astrolabe.nodes[astrolabe.activeNode];
+      astrolabe.xRatio = node.xRatio;
+      astrolabe.yRatio = node.yRatio;
     } else if (e.code === 'KeyF') {
       // Snap-nudge rings toward their target star bearings
       for (let i = 0; i < astrolabe.rings.length; i++) {
@@ -2086,7 +2097,10 @@
     ctx.fillText(`FPS: ${fps}  |  ${player.isGrounded ? 'GROUNDED' : 'AIRBORNE'}`, x + 12, y + 48);
 
     ctx.fillStyle = 'rgba(255, 235, 210, 0.5)';
-    ctx.fillText('A/D Move • W/Space Jump • H Tutorial', x + 12, y + 67);
+    const hint = gameState.stageIndex > 0
+      ? 'A/D Move • Tab Switch Node • H Tutorial'
+      : 'A/D Move • W/Space Jump • H Tutorial';
+    ctx.fillText(hint, x + 12, y + 67);
     ctx.restore();
 
     renderDawnTimer();
