@@ -62,6 +62,13 @@
 
   const cableSparks = [];
 
+  // Star-bearing target system (paired 1:1 with astrolabe rings)
+  const targetStars = [
+    { name: 'POLARIS', bearing: -0.42, color: '#ffd98a', ringIndex: 0, locked: false, errorDeg: 0 },
+    { name: 'VEGA',    bearing:  0.58, color: '#9cf0ff', ringIndex: 1, locked: false, errorDeg: 0 },
+    { name: 'RIGEL',   bearing: -1.05, color: '#c8dfff', ringIndex: 2, locked: false, errorDeg: 0 },
+  ];
+
   // Winch-tether astrolabe state
   const astrolabe = {
     xRatio: 0.72,
@@ -418,9 +425,11 @@
     } else if (e.code === 'KeyL') {
       keys.ringInnerR = true;
     } else if (e.code === 'KeyF') {
-      // Snap-nudge rings toward alignment
+      // Snap-nudge rings toward their target star bearings
       for (let i = 0; i < astrolabe.rings.length; i++) {
-        astrolabe.rings[i].angle *= 0.25;
+        const ring = astrolabe.rings[i];
+        const diff = normalizeAngle(ring.target - ring.angle);
+        ring.angle = normalizeAngle(ring.angle + diff * 0.75);
       }
     } else if (e.code === 'KeyT') {
       toggleWinchConnection();
@@ -602,6 +611,11 @@
 
     for (let i = 0; i < astrolabe.rings.length; i++) {
       const ring = astrolabe.rings[i];
+      const star = targetStars[i];
+      if (star) {
+        ring.target = star.bearing;
+      }
+
       if (inputs[i] !== 0) {
         const targetVel = inputs[i] * ring.rotSpeed;
         ring.vel += (targetVel - ring.vel) * Math.min(1, 10 * dt);
@@ -613,10 +627,16 @@
         }
       }
 
-      const diff = Math.abs(normalizeAngle(ring.angle - ring.target));
+      const rawDiff = normalizeAngle(ring.angle - ring.target);
+      const diff = Math.abs(rawDiff);
       const score = Math.max(0, 1 - diff / (Math.PI * 0.65));
       totalAlign += score;
-      if (diff > astrolabe.lockTolerance) {
+      const isLocked = diff <= astrolabe.lockTolerance;
+      if (star) {
+        star.locked = isLocked;
+        star.errorDeg = Math.round((rawDiff * 180) / Math.PI);
+      }
+      if (!isLocked) {
         allLocked = false;
       }
     }
@@ -1277,6 +1297,39 @@
     ctx.lineTo(6, -astrolabe.radius - 16);
     ctx.closePath();
     ctx.fill();
+
+    // Target star bearing sightlines & rim indicators
+    for (let i = 0; i < targetStars.length; i++) {
+      const star = targetStars[i];
+      const ba = star.bearing - Math.PI * 0.5; // 0 = top zenith
+      const bx = Math.cos(ba) * (astrolabe.radius + 20);
+      const by = Math.sin(ba) * (astrolabe.radius + 20);
+
+      ctx.save();
+      ctx.strokeStyle = star.locked ? 'rgba(156, 240, 255, 0.72)' : 'rgba(255, 224, 160, 0.28)';
+      ctx.lineWidth = star.locked ? 1.8 : 1;
+      ctx.setLineDash(star.locked ? [] : [4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Star bearing diamond marker
+      ctx.fillStyle = star.locked ? '#b8fbff' : star.color;
+      ctx.beginPath();
+      ctx.arc(bx, by, star.locked ? 5 : 3.6, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.font = '9px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.textAlign = Math.cos(ba) >= 0 ? 'left' : 'right';
+      ctx.textBaseline = 'middle';
+      const lx = Math.cos(ba) * (astrolabe.radius + 30);
+      const ly = Math.sin(ba) * (astrolabe.radius + 30);
+      ctx.fillStyle = star.locked ? '#b8fbff' : 'rgba(255, 238, 210, 0.78)';
+      ctx.fillText(star.locked ? `${star.name} *` : `${star.name}`, lx, ly);
+      ctx.restore();
+    }
 
     // Draw each rotating altitude ring
     for (let i = 0; i < astrolabe.rings.length; i++) {
