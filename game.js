@@ -76,6 +76,9 @@
     fixY: 0,
     errorRadius: 99,
     solved: false,
+    wasSolved: false,
+    lockFlash: 0,
+    shockwaveRadius: 0,
   };
 
   // Winch-tether astrolabe state
@@ -728,6 +731,21 @@
       triangulation.fixY = 0;
       triangulation.errorRadius = 99;
       triangulation.solved = false;
+    }
+
+    // Trigger celebratory shockwave & spark burst on new lock
+    if (triangulation.solved && !triangulation.wasSolved) {
+      const c = getAstrolabeCenter();
+      triangulation.lockFlash = 1;
+      triangulation.shockwaveRadius = 12;
+      spawnCableSparks(c.x, c.y, 26, '#a6f4ff');
+      spawnCableSparks(c.x, c.y, 14, '#ffe399');
+    }
+    triangulation.wasSolved = triangulation.solved;
+
+    if (triangulation.lockFlash > 0) {
+      triangulation.lockFlash = Math.max(0, triangulation.lockFlash - 0.022);
+      triangulation.shockwaveRadius += 4.2;
     }
   }
 
@@ -1512,6 +1530,17 @@
       ctx.restore();
     }
 
+    // One-shot success shockwave ring on lock
+    if (triangulation.lockFlash > 0) {
+      ctx.save();
+      ctx.strokeStyle = `rgba(166, 244, 255, ${(triangulation.lockFlash * 0.9).toFixed(3)})`;
+      ctx.lineWidth = 3.5 * triangulation.lockFlash;
+      ctx.beginPath();
+      ctx.arc(0, 0, triangulation.shockwaveRadius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Central alignment core
     const coreRadius = 11 + lockGlow * 4 * pulse;
     const coreGlow = ctx.createRadialGradient(0, 0, 2, 0, 0, coreRadius * 2.1);
@@ -1642,6 +1671,97 @@
   }
 
   /**
+   * Render top-right puzzle status panel with progress bar, directional ring guides,
+   * incorrect alignment warnings, and lock success signal.
+   */
+  function renderPuzzlePanel() {
+    const panelW = 228;
+    const panelH = 124;
+    const x = view.width - panelW - 14;
+    const y = 14;
+
+    ctx.save();
+    // Glassy dark slate panel
+    ctx.fillStyle = 'rgba(10, 15, 28, 0.72)';
+    ctx.strokeStyle = triangulation.solved
+      ? 'rgba(156, 245, 255, 0.75)'
+      : 'rgba(255, 224, 170, 0.28)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(x, y, panelW, panelH, 8);
+    ctx.fill();
+    ctx.stroke();
+
+    // Header status pill
+    const pct = Math.round(astrolabe.alignScore * 100);
+    const stateLabel = triangulation.solved
+      ? 'FIX LOCKED'
+      : pct >= 75
+        ? 'CLOSING IN'
+        : pct >= 35
+          ? 'CALIBRATING'
+          : 'MISALIGNED';
+    const stateColor = triangulation.solved
+      ? '#9cf5ff'
+      : pct >= 75
+        ? '#ffe599'
+        : pct >= 35
+          ? '#ffd28a'
+          : '#ff8a7a';
+
+    ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = stateColor;
+    ctx.fillText(stateLabel, x + 12, y + 10);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(255, 240, 215, 0.85)';
+    ctx.fillText(`${pct}%`, x + panelW - 12, y + 10);
+
+    // Overall progress bar
+    const barW = panelW - 24;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+    ctx.fillRect(x + 12, y + 28, barW, 5);
+    ctx.fillStyle = stateColor;
+    ctx.fillRect(x + 12, y + 28, barW * astrolabe.alignScore, 5);
+
+    // Per-star alignment guide rows
+    const keysHint = ['Q/E', 'Z/C', 'J/L'];
+    ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    for (let i = 0; i < targetStars.length; i++) {
+      const star = targetStars[i];
+      const ry = y + 46 + i * 24;
+      const absErr = Math.abs(star.errorDeg);
+      const isFar = absErr > 75;
+
+      // Status indicator dot
+      ctx.fillStyle = star.locked ? '#9cf5ff' : isFar ? '#ff7d6e' : star.color;
+      ctx.beginPath();
+      ctx.arc(x + 17, ry + 6, 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Star name + ring key hint
+      ctx.textAlign = 'left';
+      ctx.fillStyle = star.locked ? '#c8fbff' : 'rgba(255, 238, 210, 0.86)';
+      ctx.fillText(`${star.name} (${keysHint[i]})`, x + 28, ry);
+
+      // Directional guide or LOCKED badge
+      ctx.textAlign = 'right';
+      if (star.locked) {
+        ctx.fillStyle = '#9cf5ff';
+        ctx.fillText('LOCKED', x + panelW - 12, ry);
+      } else {
+        const dir = star.errorDeg > 0 ? '<<' : '>>';
+        ctx.fillStyle = isFar ? '#ff8a7a' : 'rgba(255, 224, 150, 0.82)';
+        ctx.fillText(`${dir} ${absErr}°`, x + panelW - 12, ry);
+      }
+    }
+
+    ctx.restore();
+  }
+
+  /**
    * Render subtle title badge and compact engine HUD.
    */
   function renderHUD() {
@@ -1657,6 +1777,8 @@
     ctx.fillText('Astrolabe Rings: Drag or Q/E (Outer), Z/C (Mid), J/L (Inner)  |  Snap: F', 14, 48);
     ctx.fillText('Winch Tether: T (Attach/Detach)  |  U/I or Wheel (Reel In/Out)', 14, 64);
     ctx.restore();
+
+    renderPuzzlePanel();
   }
 
   /**
