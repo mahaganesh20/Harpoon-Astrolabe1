@@ -485,12 +485,12 @@
       e.preventDefault();
     } else if (e.code === 'KeyR') {
       if (gameState.status !== 'playing') {
-        resetPuzzleRound();
+        loadStage(gameState.stageIndex); // Always restart current level
       } else {
         respawnPlayer();
       }
     } else if (e.code === 'Enter' && gameState.status !== 'playing') {
-      resetPuzzleRound();
+      resetPuzzleRound(); // Advance to next level on win, or retry on loss
     } else if (e.code === 'KeyQ') {
       keys.ringOuterL = true;
     } else if (e.code === 'KeyE') {
@@ -1967,11 +1967,11 @@
       : `Alignment reached ${Math.round(astrolabe.alignScore * 100)}% before sunrise`;
     ctx.fillText(sub, cx, cy + 6);
 
-    ctx.fillStyle = 'rgba(255, 232, 196, 0.65)';
+    ctx.fillStyle = 'rgba(255, 232, 196, 0.72)';
     ctx.font = '12px system-ui, -apple-system, sans-serif';
     const cta = won && gameState.stageIndex < stages.length - 1
-      ? `Press ENTER or R for Stage ${gameState.stageIndex + 2}`
-      : 'Press ENTER or R to play again';
+      ? `ENTER: Level ${gameState.stageIndex + 2}   |   R: Restart Level ${gameState.stageIndex + 1}`
+      : 'ENTER: Play Again   |   R: Restart Level';
     ctx.fillText(cta, cx, cy + 40);
     ctx.restore();
   }
