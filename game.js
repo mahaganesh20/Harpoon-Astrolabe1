@@ -19,11 +19,40 @@
   let fpsAccumulator = 0;
   let fpsFrames = 0;
 
+  // Progressive beginner-friendly puzzle stages
+  const stages = [
+    {
+      name: 'Stage 1: Calm Dock',
+      dawnDuration: 75,
+      toleranceDeg: 8,
+      driftScale: 0,
+      bearings: [-0.42, 0.58, -1.05],
+      startOffsets: [1.15, -1.35, 1.65],
+    },
+    {
+      name: 'Stage 2: Tradewinds',
+      dawnDuration: 70,
+      toleranceDeg: 6,
+      driftScale: 0.45,
+      bearings: [0.82, -0.95, 0.24],
+      startOffsets: [-1.45, 1.75, -1.25],
+    },
+    {
+      name: 'Stage 3: Dawn Fix',
+      dawnDuration: 65,
+      toleranceDeg: 5,
+      driftScale: 0.85,
+      bearings: [-1.32, 1.18, -0.52],
+      startOffsets: [1.95, -1.85, 1.55],
+    },
+  ];
+
   // Puzzle round & dawn countdown state
   const gameState = {
     status: 'playing', // 'playing' | 'won' | 'lost'
-    dawnDuration: 75,
-    timeRemaining: 75,
+    stageIndex: 0,
+    dawnDuration: stages[0].dawnDuration,
+    timeRemaining: stages[0].dawnDuration,
   };
 
   // Progressive interactive tutorial state
@@ -654,15 +683,23 @@
     }
   }
 
-  function resetPuzzleRound() {
+  function loadStage(index) {
+    const safeIdx = Math.max(0, Math.min(stages.length - 1, index));
+    const st = stages[safeIdx];
+    gameState.stageIndex = safeIdx;
     gameState.status = 'playing';
-    gameState.timeRemaining = gameState.dawnDuration;
+    gameState.dawnDuration = st.dawnDuration;
+    gameState.timeRemaining = st.dawnDuration;
 
-    // Reset ring angles away from target bearings
-    const startOffsets = [1.25, -1.55, 1.95];
+    astrolabe.lockTolerance = (st.toleranceDeg * Math.PI) / 180;
+    const baseDrifts = [0.04, -0.055, 0.075];
+
     for (let i = 0; i < astrolabe.rings.length; i++) {
-      astrolabe.rings[i].angle = normalizeAngle(targetStars[i].bearing + startOffsets[i]);
+      targetStars[i].bearing = st.bearings[i];
+      astrolabe.rings[i].target = st.bearings[i];
+      astrolabe.rings[i].angle = normalizeAngle(st.bearings[i] + st.startOffsets[i]);
       astrolabe.rings[i].vel = 0;
+      astrolabe.rings[i].drift = baseDrifts[i] * st.driftScale;
     }
 
     triangulation.solved = false;
@@ -679,6 +716,16 @@
     winch.statusLabel = 'SLACK';
 
     respawnPlayer();
+  }
+
+  function resetPuzzleRound() {
+    if (gameState.status === 'won' && gameState.stageIndex < stages.length - 1) {
+      loadStage(gameState.stageIndex + 1);
+    } else if (gameState.status === 'won') {
+      loadStage(0);
+    } else {
+      loadStage(gameState.stageIndex);
+    }
   }
 
   function updateAstrolabe(dt) {
@@ -1868,7 +1915,7 @@
           : 'rgba(255, 238, 210, 0.88)';
     const mins = Math.floor(t / 60);
     const secs = Math.floor(t % 60).toString().padStart(2, '0');
-    ctx.fillText(`DAWN IN ${mins}:${secs}`, view.width * 0.5, y);
+    ctx.fillText(`STAGE ${gameState.stageIndex + 1}/${stages.length}  •  DAWN IN ${mins}:${secs}`, view.width * 0.5, y);
 
     ctx.fillStyle = 'rgba(10, 14, 26, 0.65)';
     ctx.fillRect(x, y + 18, barW, 5);
@@ -1922,7 +1969,10 @@
 
     ctx.fillStyle = 'rgba(255, 232, 196, 0.65)';
     ctx.font = '12px system-ui, -apple-system, sans-serif';
-    ctx.fillText('Press ENTER or R to play again', cx, cy + 40);
+    const cta = won && gameState.stageIndex < stages.length - 1
+      ? `Press ENTER or R for Stage ${gameState.stageIndex + 2}`
+      : 'Press ENTER or R to play again';
+    ctx.fillText(cta, cx, cy + 40);
     ctx.restore();
   }
 
