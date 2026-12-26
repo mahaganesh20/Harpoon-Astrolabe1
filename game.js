@@ -69,6 +69,8 @@
     radius: 108,
     aligned: false,
     alignScore: 0,
+    lockTolerance: (5 * Math.PI) / 180, // 5 degrees accurate lock window
+    hoverRingIndex: -1,
     dragRingIndex: -1,
     dragStartAngle: 0,
     dragRingStart: 0,
@@ -79,8 +81,10 @@
         r: 102,
         thickness: 11,
         angle: 0.85,
+        vel: 0,
+        rotSpeed: 1.15,
         target: 0,
-        drift: 0.04,
+        drift: 0.03,
         starAngles: [0, Math.PI * 0.66, Math.PI * 1.33],
         color: '#c99b56',
       },
@@ -89,8 +93,10 @@
         r: 72,
         thickness: 9,
         angle: -1.35,
+        vel: 0,
+        rotSpeed: 1.55,
         target: 0,
-        drift: -0.06,
+        drift: -0.045,
         starAngles: [0, Math.PI],
         color: '#d9b574',
       },
@@ -99,8 +105,10 @@
         r: 44,
         thickness: 7,
         angle: 2.05,
+        vel: 0,
+        rotSpeed: 2.05,
         target: 0,
-        drift: 0.09,
+        drift: 0.065,
         starAngles: [0],
         color: '#8ee4ff',
       },
@@ -332,6 +340,20 @@
       const angle = Math.atan2(e.clientY - c.y, e.clientX - c.x);
       const ring = astrolabe.rings[astrolabe.dragRingIndex];
       ring.angle = normalizeAngle(astrolabe.dragRingStart + (angle - astrolabe.dragStartAngle));
+      ring.vel = 0;
+    } else {
+      const c = getAstrolabeCenter();
+      const dist = Math.hypot(e.clientX - c.x, e.clientY - c.y);
+      let hovered = -1;
+      let bestDiff = 16;
+      for (let i = 0; i < astrolabe.rings.length; i++) {
+        const diff = Math.abs(dist - astrolabe.rings[i].r);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          hovered = i;
+        }
+      }
+      astrolabe.hoverRingIndex = hovered;
     }
   }
 
@@ -570,7 +592,6 @@
   }
 
   function updateAstrolabe(dt) {
-    const rotSpeed = 1.65;
     const outerInput = (keys.ringOuterR ? 1 : 0) - (keys.ringOuterL ? 1 : 0);
     const midInput = (keys.ringMidR ? 1 : 0) - (keys.ringMidL ? 1 : 0);
     const innerInput = (keys.ringInnerR ? 1 : 0) - (keys.ringInnerL ? 1 : 0);
@@ -582,15 +603,20 @@
     for (let i = 0; i < astrolabe.rings.length; i++) {
       const ring = astrolabe.rings[i];
       if (inputs[i] !== 0) {
-        ring.angle = normalizeAngle(ring.angle + inputs[i] * rotSpeed * dt);
-      } else if (astrolabe.dragRingIndex !== i && !astrolabe.aligned) {
-        ring.angle = normalizeAngle(ring.angle + ring.drift * dt);
+        const targetVel = inputs[i] * ring.rotSpeed;
+        ring.vel += (targetVel - ring.vel) * Math.min(1, 10 * dt);
+        ring.angle = normalizeAngle(ring.angle + ring.vel * dt);
+      } else if (astrolabe.dragRingIndex !== i) {
+        ring.vel *= Math.max(0, 1 - 10 * dt);
+        if (!astrolabe.aligned) {
+          ring.angle = normalizeAngle(ring.angle + (ring.vel + ring.drift) * dt);
+        }
       }
 
       const diff = Math.abs(normalizeAngle(ring.angle - ring.target));
       const score = Math.max(0, 1 - diff / (Math.PI * 0.65));
       totalAlign += score;
-      if (diff > 0.14) {
+      if (diff > astrolabe.lockTolerance) {
         allLocked = false;
       }
     }
@@ -1256,8 +1282,9 @@
     for (let i = 0; i < astrolabe.rings.length; i++) {
       const ring = astrolabe.rings[i];
       const diff = Math.abs(normalizeAngle(ring.angle - ring.target));
-      const isRingLocked = diff <= 0.14;
+      const isRingLocked = diff <= astrolabe.lockTolerance;
       const isDragging = astrolabe.dragRingIndex === i;
+      const isHovered = astrolabe.hoverRingIndex === i;
 
       ctx.save();
       ctx.rotate(ring.angle);
@@ -1267,9 +1294,11 @@
         ? '#9cf0ff'
         : isDragging
           ? '#ffe5a3'
-          : ring.color;
-      ctx.lineWidth = ring.thickness;
-      ctx.globalAlpha = isRingLocked ? 0.92 : 0.72;
+          : isHovered
+            ? '#ffd98a'
+            : ring.color;
+      ctx.lineWidth = isHovered || isDragging ? ring.thickness + 2 : ring.thickness;
+      ctx.globalAlpha = isRingLocked || isDragging || isHovered ? 0.94 : 0.72;
       ctx.beginPath();
       ctx.arc(0, 0, ring.r, 0, Math.PI * 2);
       ctx.stroke();
