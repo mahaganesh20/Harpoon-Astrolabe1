@@ -34,6 +34,57 @@
     left: false,
     right: false,
     jumpHeld: false,
+    ringOuterL: false,
+    ringOuterR: false,
+    ringMidL: false,
+    ringMidR: false,
+    ringInnerL: false,
+    ringInnerR: false,
+  };
+
+  // Winch-tether astrolabe state
+  const astrolabe = {
+    xRatio: 0.72,
+    yRatio: 0.30,
+    radius: 108,
+    aligned: false,
+    alignScore: 0,
+    dragRingIndex: -1,
+    dragStartAngle: 0,
+    dragRingStart: 0,
+    pulsePhase: 0,
+    rings: [
+      {
+        name: 'Outer',
+        r: 102,
+        thickness: 11,
+        angle: 0.85,
+        target: 0,
+        drift: 0.04,
+        starAngles: [0, Math.PI * 0.66, Math.PI * 1.33],
+        color: '#c99b56',
+      },
+      {
+        name: 'Mid',
+        r: 72,
+        thickness: 9,
+        angle: -1.35,
+        target: 0,
+        drift: -0.06,
+        starAngles: [0, Math.PI],
+        color: '#d9b574',
+      },
+      {
+        name: 'Inner',
+        r: 44,
+        thickness: 7,
+        angle: 2.05,
+        target: 0,
+        drift: 0.09,
+        starAngles: [0],
+        color: '#8ee4ff',
+      },
+    ],
   };
 
   // Player character state & physics constants
@@ -208,10 +259,60 @@
     ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
   }
 
+  function normalizeAngle(a) {
+    const twoPi = Math.PI * 2;
+    let m = a % twoPi;
+    if (m > Math.PI) m -= twoPi;
+    if (m < -Math.PI) m += twoPi;
+    return m;
+  }
+
+  function getAstrolabeCenter() {
+    return {
+      x: view.width * astrolabe.xRatio - camera.smoothX * 16,
+      y: view.height * astrolabe.yRatio - camera.smoothY * 10,
+    };
+  }
+
+  function handlePointerDown(e) {
+    const c = getAstrolabeCenter();
+    const dx = e.clientX - c.x;
+    const dy = e.clientY - c.y;
+    const dist = Math.hypot(dx, dy);
+
+    // Pick closest astrolabe ring within hit tolerance
+    let picked = -1;
+    let bestDiff = 18;
+    for (let i = 0; i < astrolabe.rings.length; i++) {
+      const diff = Math.abs(dist - astrolabe.rings[i].r);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        picked = i;
+      }
+    }
+
+    if (picked !== -1) {
+      astrolabe.dragRingIndex = picked;
+      astrolabe.dragStartAngle = Math.atan2(dy, dx);
+      astrolabe.dragRingStart = astrolabe.rings[picked].angle;
+    }
+  }
+
+  function handlePointerUp() {
+    astrolabe.dragRingIndex = -1;
+  }
+
   function handlePointerMove(e) {
     if (view.width === 0 || view.height === 0) return;
     camera.pointerX = (e.clientX / view.width - 0.5) * 2;
     camera.pointerY = (e.clientY / view.height - 0.5) * 2;
+
+    if (astrolabe.dragRingIndex !== -1) {
+      const c = getAstrolabeCenter();
+      const angle = Math.atan2(e.clientY - c.y, e.clientX - c.x);
+      const ring = astrolabe.rings[astrolabe.dragRingIndex];
+      ring.angle = normalizeAngle(astrolabe.dragRingStart + (angle - astrolabe.dragStartAngle));
+    }
   }
 
   function getPlatformRect(plat) {
@@ -262,6 +363,23 @@
       e.preventDefault();
     } else if (e.code === 'KeyR') {
       respawnPlayer();
+    } else if (e.code === 'KeyQ') {
+      keys.ringOuterL = true;
+    } else if (e.code === 'KeyE') {
+      keys.ringOuterR = true;
+    } else if (e.code === 'KeyZ') {
+      keys.ringMidL = true;
+    } else if (e.code === 'KeyC') {
+      keys.ringMidR = true;
+    } else if (e.code === 'KeyJ') {
+      keys.ringInnerL = true;
+    } else if (e.code === 'KeyL') {
+      keys.ringInnerR = true;
+    } else if (e.code === 'KeyF') {
+      // Snap-nudge rings toward alignment
+      for (let i = 0; i < astrolabe.rings.length; i++) {
+        astrolabe.rings[i].angle *= 0.25;
+      }
     }
   }
 
@@ -276,7 +394,50 @@
       if (player.vy < -180) {
         player.vy *= 0.62;
       }
+    } else if (e.code === 'KeyQ') {
+      keys.ringOuterL = false;
+    } else if (e.code === 'KeyE') {
+      keys.ringOuterR = false;
+    } else if (e.code === 'KeyZ') {
+      keys.ringMidL = false;
+    } else if (e.code === 'KeyC') {
+      keys.ringMidR = false;
+    } else if (e.code === 'KeyJ') {
+      keys.ringInnerL = false;
+    } else if (e.code === 'KeyL') {
+      keys.ringInnerR = false;
     }
+  }
+
+  function updateAstrolabe(dt) {
+    const rotSpeed = 1.65;
+    const outerInput = (keys.ringOuterR ? 1 : 0) - (keys.ringOuterL ? 1 : 0);
+    const midInput = (keys.ringMidR ? 1 : 0) - (keys.ringMidL ? 1 : 0);
+    const innerInput = (keys.ringInnerR ? 1 : 0) - (keys.ringInnerL ? 1 : 0);
+    const inputs = [outerInput, midInput, innerInput];
+
+    let totalAlign = 0;
+    let allLocked = true;
+
+    for (let i = 0; i < astrolabe.rings.length; i++) {
+      const ring = astrolabe.rings[i];
+      if (inputs[i] !== 0) {
+        ring.angle = normalizeAngle(ring.angle + inputs[i] * rotSpeed * dt);
+      } else if (astrolabe.dragRingIndex !== i && !astrolabe.aligned) {
+        ring.angle = normalizeAngle(ring.angle + ring.drift * dt);
+      }
+
+      const diff = Math.abs(normalizeAngle(ring.angle - ring.target));
+      const score = Math.max(0, 1 - diff / (Math.PI * 0.65));
+      totalAlign += score;
+      if (diff > 0.14) {
+        allLocked = false;
+      }
+    }
+
+    astrolabe.alignScore = totalAlign / astrolabe.rings.length;
+    astrolabe.aligned = allLocked;
+    astrolabe.pulsePhase += (allLocked ? 4.5 : 1.8) * dt;
   }
 
   function updatePlayer(dt) {
@@ -402,6 +563,7 @@
     }
 
     updatePlayer(dt);
+    updateAstrolabe(dt);
 
     // FPS tracking
     fpsAccumulator += dt;
@@ -869,6 +1031,164 @@
   }
 
   /**
+   * Render the main winch-tether astrolabe mechanism with rotating altitude rings,
+   * star markers, central alignment points, and taut tether line to the dock.
+   */
+  function renderAstrolabe() {
+    const c = getAstrolabeCenter();
+    const lockGlow = astrolabe.aligned ? 1 : astrolabe.alignScore * 0.55;
+    const pulse = 0.85 + 0.15 * Math.sin(astrolabe.pulsePhase);
+
+    // Winch tether cable connecting astrolabe to the main tower dock
+    const mainDock = platforms[1];
+    if (mainDock) {
+      const dockRect = getPlatformRect(mainDock);
+      ctx.save();
+      ctx.strokeStyle = astrolabe.aligned ? 'rgba(142, 228, 255, 0.58)' : 'rgba(220, 190, 135, 0.30)';
+      ctx.lineWidth = astrolabe.aligned ? 2.2 : 1.4;
+      ctx.setLineDash(astrolabe.aligned ? [] : [5, 5]);
+      ctx.beginPath();
+      ctx.moveTo(c.x, c.y + astrolabe.radius * 0.2);
+      ctx.quadraticCurveTo(
+        (c.x + dockRect.cx) * 0.5 + 22,
+        (c.y + dockRect.top) * 0.5 + 24,
+        dockRect.cx,
+        dockRect.top - 68
+      );
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.translate(c.x, c.y);
+
+    // Back celestial aura
+    const aura = ctx.createRadialGradient(0, 0, 8, 0, 0, astrolabe.radius + 38);
+    aura.addColorStop(0, astrolabe.aligned ? 'rgba(130, 232, 255, 0.28)' : 'rgba(225, 180, 110, 0.14)');
+    aura.addColorStop(0.6, 'rgba(30, 50, 90, 0.12)');
+    aura.addColorStop(1, 'rgba(20, 30, 60, 0)');
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(0, 0, astrolabe.radius + 38, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Fixed cardinal alignment reticle & zenith marker
+    ctx.strokeStyle = 'rgba(255, 228, 178, 0.26)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, -astrolabe.radius - 16);
+    ctx.lineTo(0, astrolabe.radius + 16);
+    ctx.moveTo(-astrolabe.radius - 14, 0);
+    ctx.lineTo(astrolabe.radius + 14, 0);
+    ctx.stroke();
+
+    // Top alignment target chevron
+    ctx.fillStyle = astrolabe.aligned ? '#8ee4ff' : '#ffe0a3';
+    ctx.beginPath();
+    ctx.moveTo(0, -astrolabe.radius - 6);
+    ctx.lineTo(-6, -astrolabe.radius - 16);
+    ctx.lineTo(6, -astrolabe.radius - 16);
+    ctx.closePath();
+    ctx.fill();
+
+    // Draw each rotating altitude ring
+    for (let i = 0; i < astrolabe.rings.length; i++) {
+      const ring = astrolabe.rings[i];
+      const diff = Math.abs(normalizeAngle(ring.angle - ring.target));
+      const isRingLocked = diff <= 0.14;
+      const isDragging = astrolabe.dragRingIndex === i;
+
+      ctx.save();
+      ctx.rotate(ring.angle);
+
+      // Ring brass/cyan body
+      ctx.strokeStyle = isRingLocked
+        ? '#9cf0ff'
+        : isDragging
+          ? '#ffe5a3'
+          : ring.color;
+      ctx.lineWidth = ring.thickness;
+      ctx.globalAlpha = isRingLocked ? 0.92 : 0.72;
+      ctx.beginPath();
+      ctx.arc(0, 0, ring.r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Engraved degree tick marks
+      ctx.globalAlpha = 0.75;
+      ctx.strokeStyle = 'rgba(20, 22, 36, 0.75)';
+      ctx.lineWidth = 1.4;
+      const ticks = 12 + i * 0;
+      for (let t = 0; t < (i === 0 ? 24 : i === 1 ? 16 : 12); t++) {
+        const a = (t / (i === 0 ? 24 : i === 1 ? 16 : 12)) * Math.PI * 2;
+        const innerR = ring.r - ring.thickness * 0.45;
+        const outerR = ring.r + ring.thickness * 0.45;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * innerR, Math.sin(a) * innerR);
+        ctx.lineTo(Math.cos(a) * outerR, Math.sin(a) * outerR);
+        ctx.stroke();
+      }
+
+      // Star markers mounted on the ring (aligned at top = -Math.PI/2)
+      for (let s = 0; s < ring.starAngles.length; s++) {
+        const sa = ring.starAngles[s] - Math.PI * 0.5;
+        const sx = Math.cos(sa) * ring.r;
+        const sy = Math.sin(sa) * ring.r;
+        const isPrimary = s === 0;
+
+        if (isPrimary) {
+          const sGlow = ctx.createRadialGradient(sx, sy, 1, sx, sy, isRingLocked ? 14 : 9);
+          sGlow.addColorStop(0, isRingLocked ? '#c8fbff' : '#fff2c2');
+          sGlow.addColorStop(1, 'rgba(130, 232, 255, 0)');
+          ctx.fillStyle = sGlow;
+          ctx.globalAlpha = 1;
+          ctx.beginPath();
+          ctx.arc(sx, sy, isRingLocked ? 14 : 9, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.fillStyle = isPrimary ? (isRingLocked ? '#e6ffff' : '#ffe399') : 'rgba(255, 240, 200, 0.75)';
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(sx, sy, isPrimary ? 4.2 : 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+
+    // Central alignment core
+    const coreRadius = 11 + lockGlow * 4 * pulse;
+    const coreGlow = ctx.createRadialGradient(0, 0, 2, 0, 0, coreRadius * 2.1);
+    coreGlow.addColorStop(0, astrolabe.aligned ? 'rgba(180, 252, 255, 0.95)' : 'rgba(255, 224, 150, 0.7)');
+    coreGlow.addColorStop(1, 'rgba(120, 210, 255, 0)');
+    ctx.fillStyle = coreGlow;
+    ctx.beginPath();
+    ctx.arc(0, 0, coreRadius * 2.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = astrolabe.aligned ? '#e8ffff' : '#ffe4a8';
+    ctx.beginPath();
+    ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#33282f';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 14, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Compact alignment label beneath astrolabe
+    ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = astrolabe.aligned ? '#a6f4ff' : 'rgba(255, 232, 196, 0.72)';
+    const pct = Math.round(astrolabe.alignScore * 100);
+    ctx.fillText(astrolabe.aligned ? 'TETHER LOCKED (100%)' : `ASTROLABE ${pct}%`, 0, astrolabe.radius + 20);
+
+    ctx.restore();
+  }
+
+  /**
    * Render subtle title badge and compact engine HUD.
    */
   function renderHUD() {
@@ -881,6 +1201,7 @@
     ctx.fillText(`FPS: ${fps}  |  ${view.width}x${view.height} @${view.dpr}x  |  ${player.isGrounded ? 'GROUNDED' : 'AIRBORNE'}`, 14, 14);
     ctx.fillStyle = 'rgba(255, 235, 210, 0.55)';
     ctx.fillText('Move: A/D or Arrows  |  Jump: W/Up/Space  |  Respawn: R', 14, 32);
+    ctx.fillText('Astrolabe Rings: Drag or Q/E (Outer), Z/C (Mid), J/L (Inner)  |  Snap: F', 14, 48);
     ctx.restore();
   }
 
@@ -896,6 +1217,7 @@
     renderCloudLayer(0);          // distant cloud banks
     renderSkyWhale(skyWhales[0]); // mid-ground whale
     renderCloudLayer(1);          // mid-ground sunlit clouds
+    renderAstrolabe();            // winch-tether astrolabe mechanism
 
     // Floating cloud-dock platforms sorted roughly back-to-front
     for (let i = 0; i < platforms.length; i++) {
@@ -932,6 +1254,8 @@
     respawnPlayer();
     window.addEventListener('resize', resizeCanvas);
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    window.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('pointerup', handlePointerUp);
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
     window.requestAnimationFrame(gameLoop);
