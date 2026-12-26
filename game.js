@@ -791,6 +791,21 @@
         ring.target = star.bearing;
       }
 
+      // Require winch tether connection to rotate altitude rings
+      if (!winch.connected) {
+        ring.vel = 0;
+        const rawDiff = normalizeAngle(ring.angle - ring.target);
+        const diff = Math.abs(rawDiff);
+        totalAlign += Math.max(0, 1 - diff / (Math.PI * 0.65));
+        const isLocked = diff <= astrolabe.lockTolerance;
+        if (star) {
+          star.locked = isLocked;
+          star.errorDeg = Math.round((rawDiff * 180) / Math.PI);
+        }
+        if (!isLocked) allLocked = false;
+        continue;
+      }
+
       if (inputs[i] !== 0) {
         tutorial.rotatedRing = true;
         const targetVel = inputs[i] * ring.rotSpeed;
@@ -1745,9 +1760,11 @@
     ctx.textBaseline = 'top';
     ctx.fillStyle = astrolabe.aligned ? '#a6f4ff' : 'rgba(255, 232, 196, 0.72)';
     const pct = Math.round(astrolabe.alignScore * 100);
-    const fixText = triangulation.solved
-      ? 'FIX LOCKED (100%)'
-      : `ASTROLABE ${pct}%  ERR:${Math.round(triangulation.errorRadius)}px`;
+    const fixText = !winch.connected
+      ? 'WINCH DISCONNECTED — PRESS T'
+      : triangulation.solved
+        ? 'FIX LOCKED (100%)'
+        : `ASTROLABE ${pct}%  ERR:${Math.round(triangulation.errorRadius)}px`;
     ctx.fillText(fixText, 0, astrolabe.radius + 20);
 
     ctx.restore();
