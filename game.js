@@ -82,6 +82,63 @@
     smoothY: 0,
   };
 
+  // Procedural Web Audio sound engine (zero external audio assets required)
+  const sfx = {
+    ctx: null,
+    muted: false,
+    musicStarted: false,
+    init() {
+      if (this.ctx) {
+        if (this.ctx.state === 'suspended') this.ctx.resume();
+        return;
+      }
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      this.ctx = new AC();
+      this.startAmbientPad();
+    },
+    tone(freq, dur, type = 'sine', gainVal = 0.08, endFreq = null) {
+      if (this.muted || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, now + dur);
+      g.gain.setValueAtTime(gainVal, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + dur);
+    },
+    startAmbientPad() {
+      if (this.musicStarted || !this.ctx) return;
+      this.musicStarted = true;
+      const freqs = [146.83, 220.0, 293.66]; // Warm D-minor/fifth celestial drone
+      freqs.forEach((f, i) => {
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = i === 0 ? 'sine' : 'triangle';
+        osc.frequency.value = f;
+        g.gain.value = 0.012;
+        osc.connect(g);
+        g.connect(this.ctx.destination);
+        osc.start();
+      });
+    },
+    click() { this.init(); this.tone(520, 0.08, 'triangle', 0.06, 360); },
+    lock() { this.init(); this.tone(587.33, 0.22, 'sine', 0.08, 880); },
+    snap() { this.init(); this.tone(240, 0.28, 'sawtooth', 0.11, 52); },
+    wind() { this.init(); this.tone(180, 0.55, 'sine', 0.04, 110); },
+    victory() {
+      this.init();
+      [440, 554.37, 659.25, 880].forEach((f, i) => {
+        setTimeout(() => this.tone(f, 0.45, 'triangle', 0.08), i * 110);
+      });
+    },
+  };
+
   // Input state
   const keys = {
     left: false,
@@ -724,6 +781,7 @@
         winch.overTensionTimer = 0;
         winch.statusLabel = 'SNAPPED!';
         spawnCableSparks((c.x + px) * 0.5, (c.y + py) * 0.5, 18, '#ff9a7a');
+        sfx.snap();
         // Small recoil impulse
         player.vx += nx * 160;
         player.vy += ny * 110 - 60;
@@ -959,6 +1017,7 @@
       triangulation.shockwaveRadius = 12;
       spawnCableSparks(c.x, c.y, 26, '#a6f4ff');
       spawnCableSparks(c.x, c.y, 14, '#ffe399');
+      sfx.victory();
       if (gameState.status === 'playing') {
         gameState.status = 'won';
       }
@@ -2149,6 +2208,7 @@
       wind.active = true;
       wind.direction = Math.random() < 0.5 ? 1 : -1;
       wind.timer = wind.duration;
+      sfx.wind();
     } else if (wind.active && wind.timer <= 0) {
       wind.active = false;
       wind.timer = wind.cooldown;
