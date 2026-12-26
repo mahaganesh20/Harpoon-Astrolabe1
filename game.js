@@ -530,10 +530,17 @@
   }
 
   function handleKeyDown(e) {
+    if (e.code === 'KeyN') {
+      sfx.init();
+      sfx.muted = !sfx.muted;
+      return;
+    }
     if (gameState.status === 'menu') {
       if (e.code === 'Enter' || e.code === 'Space') {
+        sfx.click();
         loadStage(0);
       } else if (e.code === 'KeyL') {
+        sfx.click();
         gameState.status = 'select';
       }
       return;
@@ -2133,7 +2140,7 @@
       ctx.fillText('Align the star bearings before dawn breaks', cx, cy + 2);
       ctx.fillStyle = '#9cf5ff';
       ctx.font = '600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-      ctx.fillText('ENTER: Start   |   L: Level Select', cx, cy + 40);
+      ctx.fillText('ENTER: Start   |   L: Level Select   |   N: Audio', cx, cy + 40);
     } else if (gameState.status === 'select') {
       ctx.fillStyle = '#ffe5a8';
       ctx.font = '700 20px system-ui, -apple-system, sans-serif';
