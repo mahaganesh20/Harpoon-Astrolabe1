@@ -29,6 +29,42 @@
     smoothY: 0,
   };
 
+  // Input state
+  const keys = {
+    left: false,
+    right: false,
+    jumpHeld: false,
+  };
+
+  // Player character state & physics constants
+  const player = {
+    x: 0,
+    y: 0,
+    vx: 0,
+    vy: 0,
+    width: 24,
+    height: 44,
+    facing: 1, // 1 = right, -1 = left
+    isGrounded: false,
+    standingPlatform: null,
+    coyoteTimer: 0,
+    jumpBufferTimer: 0,
+    runCycle: 0,
+    squashX: 1,
+    squashY: 1,
+    // Tuning
+    moveAccel: 1900,
+    airAccel: 1200,
+    maxSpeed: 290,
+    groundFriction: 14,
+    airDrag: 2.2,
+    gravity: 1380,
+    jumpVelocity: 590,
+    maxFallSpeed: 880,
+    coyoteTime: 0.12,
+    jumpBufferTime: 0.12,
+  };
+
   // Environment layers
   const stars = [];
   const cloudLayers = [[], [], []]; // 0: far, 1: mid, 2: foreground wisps
@@ -178,6 +214,168 @@
     camera.pointerY = (e.clientY / view.height - 0.5) * 2;
   }
 
+  function getPlatformRect(plat) {
+    const w = view.width;
+    const h = view.height;
+    const span = w + 520;
+    const px = wrapValue(plat.x * w - camera.scrollX * (plat.depth * 0.22) - camera.smoothX * 48 * plat.depth + 260, span) - 260;
+    const bob = Math.sin(elapsedTime * plat.bobSpeed + plat.phase) * plat.bobAmp;
+    const py = plat.y * h + bob - camera.smoothY * 22 * plat.depth;
+    return {
+      cx: px,
+      left: px - plat.w * 0.5,
+      right: px + plat.w * 0.5,
+      top: py,
+      bottom: py + plat.h,
+      bob,
+    };
+  }
+
+  function respawnPlayer() {
+    const home = platforms[1] || platforms[0];
+    if (home && view.width > 0 && view.height > 0) {
+      const rect = getPlatformRect(home);
+      player.x = rect.cx;
+      player.y = rect.top - player.height * 0.5;
+    } else {
+      player.x = view.width * 0.5;
+      player.y = view.height * 0.35;
+    }
+    player.vx = 0;
+    player.vy = 0;
+    player.isGrounded = false;
+    player.standingPlatform = null;
+    player.coyoteTimer = 0;
+    player.jumpBufferTimer = 0;
+  }
+
+  function handleKeyDown(e) {
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
+      keys.left = true;
+    } else if (e.code === 'ArrowRight' || e.code === 'KeyD') {
+      keys.right = true;
+    } else if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'Space') {
+      if (!keys.jumpHeld) {
+        player.jumpBufferTimer = player.jumpBufferTime;
+      }
+      keys.jumpHeld = true;
+      e.preventDefault();
+    } else if (e.code === 'KeyR') {
+      respawnPlayer();
+    }
+  }
+
+  function handleKeyUp(e) {
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
+      keys.left = false;
+    } else if (e.code === 'ArrowRight' || e.code === 'KeyD') {
+      keys.right = false;
+    } else if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'Space') {
+      keys.jumpHeld = false;
+      // Variable jump height when releasing jump early
+      if (player.vy < -180) {
+        player.vy *= 0.62;
+      }
+    }
+  }
+
+  function updatePlayer(dt) {
+    // 1. Horizontal input
+    const moveDir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+    if (moveDir !== 0) {
+      player.facing = moveDir;
+      const accel = player.isGrounded ? player.moveAccel : player.airAccel;
+      player.vx += moveDir * accel * dt;
+      if (Math.abs(player.vx) > player.maxSpeed) {
+        player.vx = Math.sign(player.vx) * player.maxSpeed;
+      }
+    } else {
+      const drag = player.isGrounded ? player.groundFriction : player.airDrag;
+      player.vx *= Math.max(0, 1 - drag * dt);
+      if (Math.abs(player.vx) < 4) player.vx = 0;
+    }
+
+    // 2. Coyote time & jump buffering
+    if (player.isGrounded) {
+      player.coyoteTimer = player.coyoteTime;
+    } else {
+      player.coyoteTimer = Math.max(0, player.coyoteTimer - dt);
+    }
+    if (player.jumpBufferTimer > 0) {
+      player.jumpBufferTimer = Math.max(0, player.jumpBufferTimer - dt);
+    }
+
+    if (player.jumpBufferTimer > 0 && player.coyoteTimer > 0) {
+      player.vy = -player.jumpVelocity;
+      player.isGrounded = false;
+      player.standingPlatform = null;
+      player.coyoteTimer = 0;
+      player.jumpBufferTimer = 0;
+      player.squashX = 0.78;
+      player.squashY = 1.24;
+    }
+
+    // 3. Apply gravity & move
+    const prevBottom = player.y + player.height * 0.5;
+    player.vy = Math.min(player.vy + player.gravity * dt, player.maxFallSpeed);
+
+    player.x += player.vx * dt;
+    player.y += player.vy * dt;
+
+    // Keep player inside horizontal viewport bounds
+    const halfW = player.width * 0.5;
+    if (player.x < halfW) {
+      player.x = halfW;
+      player.vx = 0;
+    } else if (player.x > view.width - halfW) {
+      player.x = view.width - halfW;
+      player.vx = 0;
+    }
+
+    // 4. Platform collision detection (one-way top landing)
+    const wasGrounded = player.isGrounded;
+    player.isGrounded = false;
+    player.standingPlatform = null;
+
+    const newBottom = player.y + player.height * 0.5;
+    if (player.vy >= 0) {
+      for (let i = 0; i < platforms.length; i++) {
+        const plat = platforms[i];
+        const rect = getPlatformRect(plat);
+        const withinX = player.x + halfW * 0.75 > rect.left && player.x - halfW * 0.75 < rect.right;
+        const crossingTop = prevBottom <= rect.top + 12 && newBottom >= rect.top - 2;
+
+        if (withinX && crossingTop) {
+          player.y = rect.top - player.height * 0.5;
+          if (!wasGrounded && player.vy > 180) {
+            player.squashX = 1.22;
+            player.squashY = 0.78;
+          }
+          player.vy = 0;
+          player.isGrounded = true;
+          player.standingPlatform = plat;
+          break;
+        }
+      }
+    }
+
+    // 5. Squash & stretch recovery and run cycle animation
+    const relax = 1 - Math.exp(-12 * dt);
+    player.squashX += (1 - player.squashX) * relax;
+    player.squashY += (1 - player.squashY) * relax;
+
+    if (player.isGrounded && Math.abs(player.vx) > 20) {
+      player.runCycle += Math.abs(player.vx) * 0.045 * dt;
+    } else {
+      player.runCycle = 0;
+    }
+
+    // Respawn if player falls off the bottom of the sky
+    if (player.y - player.height > view.height + 120) {
+      respawnPlayer();
+    }
+  }
+
   /**
    * Update simulation state.
    * @param {number} dt - Delta time in seconds.
@@ -199,9 +397,11 @@
     // Drift sky-whales slowly across the horizon
     for (let i = 0; i < skyWhales.length; i++) {
       const w = skyWhales[i];
-      w.x = wrapValue(w.x + w.speed * dt, 1.38) ;
+      w.x = wrapValue(w.x + w.speed * dt, 1.38);
       if (w.x > 1.2) w.x -= 1.38;
     }
+
+    updatePlayer(dt);
 
     // FPS tracking
     fpsAccumulator += dt;
@@ -583,6 +783,92 @@
   }
 
   /**
+   * Render the sky-whale harpooner player character.
+   */
+  function renderPlayer() {
+    const px = player.x;
+    const footY = player.y + player.height * 0.5;
+    const runSwing = player.isGrounded && Math.abs(player.vx) > 20 ? Math.sin(player.runCycle * Math.PI * 2) : 0;
+    const idleBob = player.isGrounded && Math.abs(player.vx) <= 20 ? Math.sin(elapsedTime * 3.2) * 1.4 : 0;
+
+    ctx.save();
+    ctx.translate(px, footY);
+    ctx.scale(player.facing * player.squashX, player.squashY);
+
+    // Subtle ground contact shadow
+    if (player.isGrounded) {
+      ctx.fillStyle = 'rgba(10, 12, 24, 0.35)';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 13, 3.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Flowing crimson-amber scarf trailing behind
+    const scarfWave = Math.sin(elapsedTime * 9) * 3;
+    ctx.strokeStyle = '#e06c5c';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-2, -29 + idleBob);
+    ctx.quadraticCurveTo(-12 - Math.abs(player.vx) * 0.03, -27 + scarfWave, -20 - Math.abs(player.vx) * 0.04, -22 + scarfWave * 1.3);
+    ctx.stroke();
+
+    // Legs
+    ctx.strokeStyle = '#20263b';
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-3, -14 + idleBob);
+    ctx.lineTo(-4 + runSwing * 7, -2);
+    ctx.moveTo(3, -14 + idleBob);
+    ctx.lineTo(4 - runSwing * 7, -2);
+    ctx.stroke();
+
+    // Coat / torso
+    ctx.fillStyle = '#2f3d5c';
+    ctx.beginPath();
+    ctx.roundRect(-9, -31 + idleBob, 18, 19, 5);
+    ctx.fill();
+
+    // Brass shoulder clasp & belt
+    ctx.fillStyle = '#d9a45c';
+    ctx.fillRect(-9, -18 + idleBob, 18, 3);
+
+    // Harpoon strapped diagonally on back
+    ctx.strokeStyle = '#8b6d5c';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(-10, -10 + idleBob);
+    ctx.lineTo(12, -40 + idleBob);
+    ctx.stroke();
+    ctx.fillStyle = '#cde8ff';
+    ctx.beginPath();
+    ctx.moveTo(15, -44 + idleBob);
+    ctx.lineTo(8, -40 + idleBob);
+    ctx.lineTo(13, -36 + idleBob);
+    ctx.closePath();
+    ctx.fill();
+
+    // Head
+    ctx.fillStyle = '#f2d3be';
+    ctx.beginPath();
+    ctx.arc(0, -37 + idleBob, 7.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Aviator hood / goggles
+    ctx.fillStyle = '#3a2b34';
+    ctx.beginPath();
+    ctx.arc(-1, -39 + idleBob, 7.8, Math.PI, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#8ee4ff';
+    ctx.beginPath();
+    ctx.arc(4, -37 + idleBob, 2.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  /**
    * Render subtle title badge and compact engine HUD.
    */
   function renderHUD() {
@@ -592,7 +878,9 @@
 
     ctx.fillStyle = 'rgba(255, 235, 210, 0.72)';
     ctx.font = '12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-    ctx.fillText(`FPS: ${fps}  |  ${view.width}x${view.height} @${view.dpr}x  |  ${elapsedTime.toFixed(1)}s`, 14, 14);
+    ctx.fillText(`FPS: ${fps}  |  ${view.width}x${view.height} @${view.dpr}x  |  ${player.isGrounded ? 'GROUNDED' : 'AIRBORNE'}`, 14, 14);
+    ctx.fillStyle = 'rgba(255, 235, 210, 0.55)';
+    ctx.fillText('Move: A/D or Arrows  |  Jump: W/Up/Space  |  Respawn: R', 14, 32);
     ctx.restore();
   }
 
@@ -614,6 +902,7 @@
       renderPlatform(platforms[i]);
     }
 
+    renderPlayer();
     renderDustMotes();
     renderCloudLayer(2);          // soft foreground mist wisps
     renderHUD();
@@ -640,8 +929,11 @@
   function init() {
     initEnvironment();
     resizeCanvas();
+    respawnPlayer();
     window.addEventListener('resize', resizeCanvas);
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
     window.requestAnimationFrame(gameLoop);
   }
 
