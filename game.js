@@ -904,7 +904,12 @@
         spread += Math.hypot(pts[i].x - triangulation.fixX, pts[i].y - triangulation.fixY);
       }
       triangulation.errorRadius = spread / (pts.length + 1);
-      triangulation.solved = astrolabe.aligned && triangulation.errorRadius < 14;
+      const guardedTokens = puzzleTokens.filter((tok) => {
+        const plat = platforms[tok.platIndex];
+        return plat && Math.abs(tok.offsetX) <= plat.w * 0.24;
+      }).length;
+      const tokensReady = gameState.stageIndex === 0 || guardedTokens >= Math.min(2, puzzleTokens.length);
+      triangulation.solved = astrolabe.aligned && triangulation.errorRadius < 14 && tokensReady;
     } else {
       triangulation.fixX = 0;
       triangulation.fixY = 0;
