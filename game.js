@@ -2031,20 +2031,41 @@
   }
 
   /**
-   * Render subtle title badge and compact engine HUD.
+   * Render compact top-left HUD card with objective, winch status, and controls.
    */
   function renderHUD() {
+    const st = stages[gameState.stageIndex];
+    const x = 14;
+    const y = 14;
+    const w = 286;
+    const h = 92;
+
     ctx.save();
+    ctx.fillStyle = 'rgba(10, 15, 28, 0.68)';
+    ctx.strokeStyle = 'rgba(255, 224, 170, 0.24)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 8);
+    ctx.fill();
+    ctx.stroke();
+
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
 
-    ctx.fillStyle = 'rgba(255, 235, 210, 0.72)';
-    ctx.font = '12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-    ctx.fillText(`FPS: ${fps}  |  ${view.width}x${view.height} @${view.dpr}x  |  ${player.isGrounded ? 'GROUNDED' : 'AIRBORNE'}`, 14, 14);
-    ctx.fillStyle = 'rgba(255, 235, 210, 0.55)';
-    ctx.fillText('Move: A/D or Arrows  |  Jump: W/Up/Space  |  Respawn: R', 14, 32);
-    ctx.fillText('Astrolabe Rings: Drag or Q/E (Outer), Z/C (Mid), J/L (Inner)  |  Snap: F', 14, 48);
-    ctx.fillText('Winch Tether: T (Attach/Detach)  |  U/I or Wheel (Reel In/Out)', 14, 64);
+    ctx.fillStyle = '#ffe5a8';
+    ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillText(`OBJECTIVE: ${st.name.toUpperCase()}`, x + 12, y + 10);
+
+    ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.fillStyle = winch.snapped || winch.tension > 0.85 ? '#ff9d94' : '#a6e9ff';
+    const lenTxt = winch.connected ? `${Math.round(winch.distance)}/${Math.round(winch.length)}m` : '--';
+    ctx.fillText(`WINCH: ${winch.statusLabel} (${lenTxt})`, x + 12, y + 29);
+
+    ctx.fillStyle = 'rgba(255, 235, 210, 0.68)';
+    ctx.fillText(`FPS: ${fps}  |  ${player.isGrounded ? 'GROUNDED' : 'AIRBORNE'}`, x + 12, y + 48);
+
+    ctx.fillStyle = 'rgba(255, 235, 210, 0.5)';
+    ctx.fillText('A/D Move • W/Space Jump • H Tutorial', x + 12, y + 67);
     ctx.restore();
 
     renderDawnTimer();
