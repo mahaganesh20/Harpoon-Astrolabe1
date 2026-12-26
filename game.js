@@ -2074,17 +2074,33 @@
       const tok = puzzleTokens[i];
       const plat = platforms[tok.platIndex];
       if (!plat) continue;
-      if (wind.intensity > 0.05) {
+
+      const rect = getPlatformRect(plat);
+      const tx = rect.cx + tok.offsetX;
+      const ty = rect.top - tok.r;
+
+      // Guarded center zone shields tokens from wind
+      const guardedHalf = plat.w * 0.24;
+      const isGuarded = Math.abs(tok.offsetX) <= guardedHalf;
+
+      if (wind.intensity > 0.05 && !isGuarded) {
         tok.vx += wind.direction * 95 * wind.intensity * dt;
       }
+
+      // Allow player to push/nudge movable tokens
+      if (Math.abs(player.y + player.height * 0.5 - rect.top) < 24 && Math.abs(player.x - tx) < tok.r + player.width * 0.55) {
+        tok.vx += (player.x < tx ? 1 : -1) * 140 * dt;
+      }
+
       tok.vx *= Math.max(0, 1 - 3.6 * dt);
       tok.offsetX += tok.vx * dt;
-      const limit = plat.w * 0.5 - tok.r - 8;
-      if (tok.offsetX < -limit) {
-        tok.offsetX = -limit;
-        tok.vx = 0;
-      } else if (tok.offsetX > limit) {
-        tok.offsetX = limit;
+
+      // Ledge collision detection & automatic recovery if pushed past edge
+      const limit = plat.w * 0.5 - tok.r - 4;
+      if (Math.abs(tok.offsetX) > limit) {
+        // Recover token softly back onto guarded center zone
+        spawnCableSparks(tx, ty, 6, '#ffe5a3');
+        tok.offsetX = 0;
         tok.vx = 0;
       }
     }
