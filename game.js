@@ -115,6 +115,20 @@
 
   const cableSparks = [];
 
+  // Periodic wind gust state & visual streaks
+  const wind = {
+    active: false,
+    direction: 1, // 1 = right, -1 = left
+    intensity: 0,
+    timer: 5.0,
+    duration: 3.4,
+    cooldown: 6.5,
+    streaks: [],
+  };
+
+  // Lightweight puzzle tokens resting on floating platforms
+  const puzzleTokens = [];
+
   // Star-bearing target system (paired 1:1 with astrolabe rings)
   const targetStars = [
     { name: 'POLARIS', bearing: -0.42, color: '#ffd98a', ringIndex: 0, locked: false, errorDeg: 0 },
@@ -320,6 +334,7 @@
     );
 
     loadStagePlatforms(0);
+    initWindAndTokens();
 
     // 5. Floating warm atmospheric motes / sky plankton
     dustMotes.length = 0;
@@ -1026,6 +1041,7 @@
     updatePlayer(dt);
     updateAstrolabe(dt);
     updateWinch(dt);
+    updateWind(dt);
     updateTutorial();
 
     // Dawn countdown
@@ -2008,6 +2024,125 @@
     ctx.restore();
   }
 
+  function initWindAndTokens() {
+    wind.streaks.length = 0;
+    for (let i = 0; i < 18; i++) {
+      wind.streaks.push({
+        x: Math.random(),
+        y: rand(0.18, 0.88),
+        len: rand(45, 110),
+        speed: rand(340, 560),
+        alpha: rand(0.12, 0.34),
+      });
+    }
+
+    puzzleTokens.length = 0;
+    for (let i = 0; i < Math.min(3, platforms.length); i++) {
+      puzzleTokens.push({
+        platIndex: i,
+        offsetX: rand(-35, 35),
+        vx: 0,
+        r: 7,
+      });
+    }
+  }
+
+  function updateWind(dt) {
+    wind.timer -= dt;
+    if (!wind.active && wind.timer <= 0) {
+      wind.active = true;
+      wind.direction = Math.random() < 0.5 ? 1 : -1;
+      wind.timer = wind.duration;
+    } else if (wind.active && wind.timer <= 0) {
+      wind.active = false;
+      wind.timer = wind.cooldown;
+    }
+
+    const targetIntensity = wind.active ? 1 : 0;
+    wind.intensity += (targetIntensity - wind.intensity) * Math.min(1, 3.2 * dt);
+
+    // Move wind streaks
+    for (let i = 0; i < wind.streaks.length; i++) {
+      const s = wind.streaks[i];
+      if (wind.intensity > 0.04) {
+        s.x = wrapValue(s.x + (wind.direction * s.speed * wind.intensity * dt) / Math.max(1, view.width), 1);
+      }
+    }
+
+    // Push lightweight puzzle tokens across exposed platforms
+    for (let i = 0; i < puzzleTokens.length; i++) {
+      const tok = puzzleTokens[i];
+      const plat = platforms[tok.platIndex];
+      if (!plat) continue;
+      if (wind.intensity > 0.05) {
+        tok.vx += wind.direction * 95 * wind.intensity * dt;
+      }
+      tok.vx *= Math.max(0, 1 - 3.6 * dt);
+      tok.offsetX += tok.vx * dt;
+      const limit = plat.w * 0.5 - tok.r - 8;
+      if (tok.offsetX < -limit) {
+        tok.offsetX = -limit;
+        tok.vx = 0;
+      } else if (tok.offsetX > limit) {
+        tok.offsetX = limit;
+        tok.vx = 0;
+      }
+    }
+
+    // Subtle wind nudge on airborne player during gusts
+    if (wind.intensity > 0.1 && !player.isGrounded) {
+      player.vx += wind.direction * 110 * wind.intensity * dt;
+    }
+  }
+
+  function renderWindAndTokens() {
+    // Wind gust streak effects
+    if (wind.intensity > 0.05) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(220, 240, 255, 0.55)';
+      ctx.lineWidth = 1.4;
+      for (let i = 0; i < wind.streaks.length; i++) {
+        const s = wind.streaks[i];
+        const sx = s.x * view.width;
+        const sy = s.y * view.height;
+        ctx.globalAlpha = s.alpha * wind.intensity;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx - wind.direction * s.len * wind.intensity, sy);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Lightweight puzzle tokens on platforms
+    for (let i = 0; i < puzzleTokens.length; i++) {
+      const tok = puzzleTokens[i];
+      const plat = platforms[tok.platIndex];
+      if (!plat) continue;
+      const rect = getPlatformRect(plat);
+      const tx = rect.cx + tok.offsetX;
+      const ty = rect.top - tok.r;
+
+      ctx.save();
+      const glow = ctx.createRadialGradient(tx, ty, 1, tx, ty, tok.r * 2.2);
+      glow.addColorStop(0, 'rgba(255, 224, 150, 0.7)');
+      glow.addColorStop(1, 'rgba(255, 190, 90, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(tx, ty, tok.r * 2.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#ffe5a3';
+      ctx.strokeStyle = '#6c493f';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(tx, ty, tok.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   function updateTutorial() {
     if (!tutorial.visible || gameState.status !== 'playing') return;
     if (tutorial.step === 0 && tutorial.moved && tutorial.jumped) {
@@ -2129,6 +2264,7 @@
     }
 
     renderWinchCable();
+    renderWindAndTokens();
     renderPlayer();
     renderDustMotes();
     renderCloudLayer(2);          // soft foreground mist wisps
