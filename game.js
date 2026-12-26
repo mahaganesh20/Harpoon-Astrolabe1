@@ -26,6 +26,23 @@
     timeRemaining: 75,
   };
 
+  // Progressive interactive tutorial state
+  const tutorial = {
+    visible: true,
+    step: 0,
+    moved: false,
+    jumped: false,
+    usedWinch: false,
+    rotatedRing: false,
+    steps: [
+      { title: 'MOVEMENT', text: 'Move with A/D or Arrows and jump across docks with W/Up/Space.' },
+      { title: 'WINCH CONTROLS', text: 'Adjust tether length with U/I or Mouse Wheel, or press T to toggle.' },
+      { title: 'ALTITUDE RINGS', text: 'Rotate any ring with Q/E, Z/C, J/L, or drag it with the mouse.' },
+      { title: 'STAR BEARINGS', text: 'Line up a ring marker with POLARIS, VEGA, or RIGEL to lock it.' },
+      { title: 'TRIANGULATION', text: 'Lock all 3 stars so the bearing rays converge before dawn!' },
+    ],
+  };
+
   // Camera / parallax state (auto-drifts gently + responds to pointer)
   const camera = {
     scrollX: 0,
@@ -367,6 +384,7 @@
       const ring = astrolabe.rings[astrolabe.dragRingIndex];
       ring.angle = normalizeAngle(astrolabe.dragRingStart + (angle - astrolabe.dragStartAngle));
       ring.vel = 0;
+      tutorial.rotatedRing = true;
     } else {
       const c = getAstrolabeCenter();
       const dist = Math.hypot(e.clientX - c.x, e.clientY - c.y);
@@ -419,15 +437,22 @@
   }
 
   function handleKeyDown(e) {
+    if (e.code === 'KeyH') {
+      tutorial.visible = !tutorial.visible;
+      return;
+    }
     if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
       keys.left = true;
+      tutorial.moved = true;
     } else if (e.code === 'ArrowRight' || e.code === 'KeyD') {
       keys.right = true;
+      tutorial.moved = true;
     } else if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'Space') {
       if (!keys.jumpHeld) {
         player.jumpBufferTimer = player.jumpBufferTime;
       }
       keys.jumpHeld = true;
+      tutorial.jumped = true;
       e.preventDefault();
     } else if (e.code === 'KeyR') {
       if (gameState.status !== 'playing') {
@@ -458,10 +483,13 @@
       }
     } else if (e.code === 'KeyT') {
       toggleWinchConnection();
+      tutorial.usedWinch = true;
     } else if (e.code === 'KeyU') {
       keys.winchIn = true;
+      tutorial.usedWinch = true;
     } else if (e.code === 'KeyI') {
       keys.winchOut = true;
+      tutorial.usedWinch = true;
     }
   }
 
@@ -499,6 +527,7 @@
     if (!winch.connected) return;
     const delta = Math.sign(e.deltaY) * 20;
     winch.length = Math.max(winch.minLength, Math.min(winch.maxLength, winch.length + delta));
+    tutorial.usedWinch = true;
   }
 
   function spawnCableSparks(x, y, count, color) {
@@ -669,6 +698,7 @@
       }
 
       if (inputs[i] !== 0) {
+        tutorial.rotatedRing = true;
         const targetVel = inputs[i] * ring.rotSpeed;
         ring.vel += (targetVel - ring.vel) * Math.min(1, 10 * dt);
         ring.angle = normalizeAngle(ring.angle + ring.vel * dt);
@@ -917,6 +947,7 @@
     updatePlayer(dt);
     updateAstrolabe(dt);
     updateWinch(dt);
+    updateTutorial();
 
     // Dawn countdown
     if (gameState.status === 'playing') {
@@ -1895,41 +1926,57 @@
     ctx.restore();
   }
 
+  function updateTutorial() {
+    if (!tutorial.visible || gameState.status !== 'playing') return;
+    if (tutorial.step === 0 && tutorial.moved && tutorial.jumped) {
+      tutorial.step = 1;
+    } else if (tutorial.step === 1 && tutorial.usedWinch) {
+      tutorial.step = 2;
+    } else if (tutorial.step === 2 && tutorial.rotatedRing) {
+      tutorial.step = 3;
+    } else if (tutorial.step === 3 && targetStars.some((s) => s.locked)) {
+      tutorial.step = 4;
+    }
+  }
+
   /**
-   * Render beginner-friendly guided starter stage checklist at bottom-center.
+   * Render progressive interactive tutorial card at bottom-center.
    */
   function renderStarterGuide() {
-    if (gameState.status !== 'playing') return;
+    if (!tutorial.visible || gameState.status !== 'playing') return;
 
-    const guideW = 500;
-    const guideH = 34;
+    const current = tutorial.steps[tutorial.step];
+    const guideW = 470;
+    const guideH = 56;
     const x = view.width * 0.5 - guideW * 0.5;
     const y = view.height - guideH - 14;
 
     ctx.save();
-    ctx.fillStyle = 'rgba(10, 15, 28, 0.66)';
-    ctx.strokeStyle = 'rgba(255, 224, 170, 0.24)';
-    ctx.lineWidth = 1;
+    ctx.fillStyle = 'rgba(10, 15, 28, 0.78)';
+    ctx.strokeStyle = 'rgba(156, 240, 255, 0.42)';
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.roundRect(x, y, guideW, guideH, 8);
+    ctx.roundRect(x, y, guideW, guideH, 9);
     ctx.fill();
     ctx.stroke();
 
-    const steps = [
-      { label: '1. Outer [Q/E] -> POLARIS', done: targetStars[0].locked },
-      { label: '2. Mid [Z/C] -> VEGA', done: targetStars[1].locked },
-      { label: '3. Inner [J/L] -> RIGEL', done: targetStars[2].locked },
-    ];
+    // Header badge + step dots
+    ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = '#9cf0ff';
+    ctx.fillText(`TUTORIAL ${tutorial.step + 1}/${tutorial.steps.length}  •  ${current.title}`, x + 14, y + 10);
 
-    ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const stepW = guideW / 3;
-    for (let i = 0; i < steps.length; i++) {
-      const s = steps[i];
-      ctx.fillStyle = s.done ? '#9cf5ff' : 'rgba(255, 238, 210, 0.78)';
-      ctx.fillText(s.done ? `✓ ${s.label}` : s.label, x + stepW * (i + 0.5), y + guideH * 0.5);
-    }
+    ctx.textAlign = 'right';
+    ctx.fillStyle = 'rgba(255, 232, 196, 0.5)';
+    ctx.fillText('Hide: H', x + guideW - 14, y + 10);
+
+    // Step instruction text
+    ctx.textAlign = 'left';
+    ctx.fillStyle = 'rgba(255, 242, 224, 0.9)';
+    ctx.font = '12px system-ui, -apple-system, sans-serif';
+    ctx.fillText(current.text, x + 14, y + 29);
+
     ctx.restore();
   }
 
