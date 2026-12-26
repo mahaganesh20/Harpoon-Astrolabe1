@@ -69,6 +69,15 @@
     { name: 'RIGEL',   bearing: -1.05, color: '#c8dfff', ringIndex: 2, locked: false, errorDeg: 0 },
   ];
 
+  // Mathematical triangulation result (in astrolabe-local coordinates)
+  const triangulation = {
+    intersections: [],
+    fixX: 0,
+    fixY: 0,
+    errorRadius: 99,
+    solved: false,
+  };
+
   // Winch-tether astrolabe state
   const astrolabe = {
     xRatio: 0.72,
@@ -644,6 +653,82 @@
     astrolabe.alignScore = totalAlign / astrolabe.rings.length;
     astrolabe.aligned = allLocked;
     astrolabe.pulsePhase += (allLocked ? 4.5 : 1.8) * dt;
+
+    computeTriangulation();
+  }
+
+  /**
+   * Intersect two 2D lines defined by point + direction vector.
+   * Returns null if parallel or near-parallel.
+   */
+  function intersectRays(p1, d1, p2, d2) {
+    const det = d1.x * d2.y - d1.y * d2.x;
+    if (Math.abs(det) < 0.08) return null;
+    const dx = p2.x - p1.x;
+    const dy = p2.y - p1.y;
+    const t = (dx * d2.y - dy * d2.x) / det;
+    return {
+      x: p1.x + t * d1.x,
+      y: p1.y + t * d1.y,
+    };
+  }
+
+  /**
+   * Compute pairwise intersections of the 3 ring bearing lines aimed from
+   * their target star rim anchors. When all 3 rings match their star bearings,
+   * the rays converge on the target celestial position (0, 0).
+   */
+  function computeTriangulation() {
+    const rays = [];
+    const anchorR = astrolabe.radius + 14;
+
+    for (let i = 0; i < astrolabe.rings.length; i++) {
+      const ring = astrolabe.rings[i];
+      const star = targetStars[i];
+      if (!star) continue;
+
+      // Fixed anchor on the outer rim at the star's true bearing
+      const sa = star.bearing - Math.PI * 0.5;
+      const p = { x: Math.cos(sa) * anchorR, y: Math.sin(sa) * anchorR };
+      // Inward ray rotated by the ring's current angular alignment error
+      const ra = ring.angle + Math.PI * 0.5;
+      const d = { x: Math.cos(ra), y: Math.sin(ra) };
+      rays.push({ p, d, color: star.color });
+    }
+
+    const pts = [];
+    for (let i = 0; i < rays.length; i++) {
+      for (let j = i + 1; j < rays.length; j++) {
+        const hit = intersectRays(rays[i].p, rays[i].d, rays[j].p, rays[j].d);
+        if (hit && Math.hypot(hit.x, hit.y) < astrolabe.radius * 1.45) {
+          pts.push(hit);
+        }
+      }
+    }
+
+    triangulation.intersections = pts;
+    if (pts.length >= 2) {
+      let sx = 0;
+      let sy = 0;
+      for (let i = 0; i < pts.length; i++) {
+        sx += pts[i].x;
+        sy += pts[i].y;
+      }
+      triangulation.fixX = sx / pts.length;
+      triangulation.fixY = sy / pts.length;
+
+      let spread = Math.hypot(triangulation.fixX, triangulation.fixY);
+      for (let i = 0; i < pts.length; i++) {
+        spread += Math.hypot(pts[i].x - triangulation.fixX, pts[i].y - triangulation.fixY);
+      }
+      triangulation.errorRadius = spread / (pts.length + 1);
+      triangulation.solved = astrolabe.aligned && triangulation.errorRadius < 14;
+    } else {
+      triangulation.fixX = 0;
+      triangulation.fixY = 0;
+      triangulation.errorRadius = 99;
+      triangulation.solved = false;
+    }
   }
 
   function updatePlayer(dt) {
@@ -1399,6 +1484,34 @@
       ctx.restore();
     }
 
+    // Triangulation error triangle & celestial fix marker
+    if (triangulation.intersections.length >= 2) {
+      const pts = triangulation.intersections;
+      ctx.save();
+      ctx.fillStyle = triangulation.solved
+        ? 'rgba(142, 240, 255, 0.22)'
+        : 'rgba(255, 200, 120, 0.14)';
+      ctx.strokeStyle = triangulation.solved
+        ? 'rgba(156, 245, 255, 0.85)'
+        : 'rgba(255, 205, 130, 0.55)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i].x, pts[i].y);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Triangulated fix centroid dot
+      ctx.fillStyle = triangulation.solved ? '#e0ffff' : '#ffd28a';
+      ctx.beginPath();
+      ctx.arc(triangulation.fixX, triangulation.fixY, triangulation.solved ? 4.2 : 2.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     // Central alignment core
     const coreRadius = 11 + lockGlow * 4 * pulse;
     const coreGlow = ctx.createRadialGradient(0, 0, 2, 0, 0, coreRadius * 2.1);
@@ -1426,7 +1539,10 @@
     ctx.textBaseline = 'top';
     ctx.fillStyle = astrolabe.aligned ? '#a6f4ff' : 'rgba(255, 232, 196, 0.72)';
     const pct = Math.round(astrolabe.alignScore * 100);
-    ctx.fillText(astrolabe.aligned ? 'TETHER LOCKED (100%)' : `ASTROLABE ${pct}%`, 0, astrolabe.radius + 20);
+    const fixText = triangulation.solved
+      ? 'FIX LOCKED (100%)'
+      : `ASTROLABE ${pct}%  ERR:${Math.round(triangulation.errorRadius)}px`;
+    ctx.fillText(fixText, 0, astrolabe.radius + 20);
 
     ctx.restore();
   }
