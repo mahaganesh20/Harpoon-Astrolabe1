@@ -19,6 +19,13 @@
   let fpsAccumulator = 0;
   let fpsFrames = 0;
 
+  // Puzzle round & dawn countdown state
+  const gameState = {
+    status: 'playing', // 'playing' | 'won' | 'lost'
+    dawnDuration: 75,
+    timeRemaining: 75,
+  };
+
   // Camera / parallax state (auto-drifts gently + responds to pointer)
   const camera = {
     scrollX: 0,
@@ -423,7 +430,13 @@
       keys.jumpHeld = true;
       e.preventDefault();
     } else if (e.code === 'KeyR') {
-      respawnPlayer();
+      if (gameState.status !== 'playing') {
+        resetPuzzleRound();
+      } else {
+        respawnPlayer();
+      }
+    } else if (e.code === 'Enter' && gameState.status !== 'playing') {
+      resetPuzzleRound();
     } else if (e.code === 'KeyQ') {
       keys.ringOuterL = true;
     } else if (e.code === 'KeyE') {
@@ -612,6 +625,33 @@
     }
   }
 
+  function resetPuzzleRound() {
+    gameState.status = 'playing';
+    gameState.timeRemaining = gameState.dawnDuration;
+
+    // Reset ring angles away from target bearings
+    const startOffsets = [1.25, -1.55, 1.95];
+    for (let i = 0; i < astrolabe.rings.length; i++) {
+      astrolabe.rings[i].angle = normalizeAngle(targetStars[i].bearing + startOffsets[i]);
+      astrolabe.rings[i].vel = 0;
+    }
+
+    triangulation.solved = false;
+    triangulation.wasSolved = false;
+    triangulation.lockFlash = 0;
+    triangulation.shockwaveRadius = 0;
+    astrolabe.aligned = false;
+
+    winch.connected = true;
+    winch.snapped = false;
+    winch.snapTimer = 0;
+    winch.tension = 0;
+    winch.overTensionTimer = 0;
+    winch.statusLabel = 'SLACK';
+
+    respawnPlayer();
+  }
+
   function updateAstrolabe(dt) {
     const outerInput = (keys.ringOuterR ? 1 : 0) - (keys.ringOuterL ? 1 : 0);
     const midInput = (keys.ringMidR ? 1 : 0) - (keys.ringMidL ? 1 : 0);
@@ -740,6 +780,9 @@
       triangulation.shockwaveRadius = 12;
       spawnCableSparks(c.x, c.y, 26, '#a6f4ff');
       spawnCableSparks(c.x, c.y, 14, '#ffe399');
+      if (gameState.status === 'playing') {
+        gameState.status = 'won';
+      }
     }
     triangulation.wasSolved = triangulation.solved;
 
@@ -874,6 +917,14 @@
     updatePlayer(dt);
     updateAstrolabe(dt);
     updateWinch(dt);
+
+    // Dawn countdown
+    if (gameState.status === 'playing') {
+      gameState.timeRemaining = Math.max(0, gameState.timeRemaining - dt);
+      if (gameState.timeRemaining <= 0) {
+        gameState.status = 'lost';
+      }
+    }
 
     // FPS tracking
     fpsAccumulator += dt;
@@ -1762,6 +1813,89 @@
   }
 
   /**
+   * Render top-center dawn countdown timer bar.
+   */
+  function renderDawnTimer() {
+    const t = gameState.timeRemaining;
+    const ratio = t / gameState.dawnDuration;
+    const barW = 210;
+    const x = view.width * 0.5 - barW * 0.5;
+    const y = 16;
+    const isUrgent = t <= 12 && gameState.status === 'playing';
+    const isWarn = t <= 25 && gameState.status === 'playing';
+
+    ctx.save();
+    ctx.font = '600 12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillStyle = gameState.status === 'won'
+      ? '#9cf5ff'
+      : isUrgent
+        ? '#ff7d6e'
+        : isWarn
+          ? '#ffd28a'
+          : 'rgba(255, 238, 210, 0.88)';
+    const mins = Math.floor(t / 60);
+    const secs = Math.floor(t % 60).toString().padStart(2, '0');
+    ctx.fillText(`DAWN IN ${mins}:${secs}`, view.width * 0.5, y);
+
+    ctx.fillStyle = 'rgba(10, 14, 26, 0.65)';
+    ctx.fillRect(x, y + 18, barW, 5);
+    ctx.fillStyle = gameState.status === 'won'
+      ? '#9cf5ff'
+      : isUrgent
+        ? '#ff6b5e'
+        : isWarn
+          ? '#ffbe6b'
+          : '#f0c48a';
+    ctx.fillRect(x, y + 18, barW * Math.max(0, ratio), 5);
+    ctx.restore();
+  }
+
+  /**
+   * Render end-of-round overlay when the puzzle is solved or dawn expires.
+   */
+  function renderEndOverlay() {
+    if (gameState.status === 'playing') return;
+
+    const won = gameState.status === 'won';
+    const cardW = 360;
+    const cardH = 148;
+    const cx = view.width * 0.5;
+    const cy = view.height * 0.44;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(6, 10, 22, 0.56)';
+    ctx.fillRect(0, 0, view.width, view.height);
+
+    ctx.fillStyle = 'rgba(12, 18, 34, 0.92)';
+    ctx.strokeStyle = won ? 'rgba(156, 245, 255, 0.85)' : 'rgba(255, 130, 110, 0.8)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(cx - cardW * 0.5, cy - cardH * 0.5, cardW, cardH, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = won ? '#b8fbff' : '#ff9a8b';
+    ctx.font = '700 22px system-ui, -apple-system, sans-serif';
+    ctx.fillText(won ? 'CELESTIAL FIX LOCKED' : 'DAWN ARRIVED', cx, cy - 30);
+
+    ctx.fillStyle = 'rgba(255, 238, 215, 0.86)';
+    ctx.font = '14px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    const sub = won
+      ? `Triangulated with ${gameState.timeRemaining.toFixed(1)}s before dawn`
+      : `Alignment reached ${Math.round(astrolabe.alignScore * 100)}% before sunrise`;
+    ctx.fillText(sub, cx, cy + 6);
+
+    ctx.fillStyle = 'rgba(255, 232, 196, 0.65)';
+    ctx.font = '12px system-ui, -apple-system, sans-serif';
+    ctx.fillText('Press ENTER or R to play again', cx, cy + 40);
+    ctx.restore();
+  }
+
+  /**
    * Render subtle title badge and compact engine HUD.
    */
   function renderHUD() {
@@ -1778,7 +1912,9 @@
     ctx.fillText('Winch Tether: T (Attach/Detach)  |  U/I or Wheel (Reel In/Out)', 14, 64);
     ctx.restore();
 
+    renderDawnTimer();
     renderPuzzlePanel();
+    renderEndOverlay();
   }
 
   /**
